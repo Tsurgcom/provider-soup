@@ -4,10 +4,10 @@ provider-soup runs on your computer and gives your apps one address for every mo
 
 ## Install
 
-You need Linux or macOS and a current Rust toolchain. In this folder:
+You need Linux or macOS and a current [Rust toolchain](https://rustup.rs).
 
 ```sh
-cargo install --locked --path .
+cargo install --locked --git https://github.com/Tsurgcom/provider-soup
 ```
 
 ## Quick start
@@ -56,7 +56,7 @@ A built-in provider that needs a key also counts as connected when its usual env
 
 ## Use it from Borril
 
-Borril starts provider-soup when it needs it and reaches it through a private socket that only your user can open, so no web address is open. To open the page or connect other apps, run `provider-soup start`: the same server opens the address, and running answers continue. `provider-soup close` closes it again.
+[Borril](https://borril.com) starts provider-soup when it needs it and reaches it through a private socket that only your user can open, so no web address is open. To open the page or connect other apps, run `provider-soup start`: the same server opens the address, and running answers continue. `provider-soup close` closes it again.
 
 Only one server runs for each settings folder. In the background and without a web address, it stops after 30 minutes without use, and Borril starts it again. `start` replaces a server of the older version that had no socket, and keeps its address and your keys.
 
