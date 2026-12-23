@@ -1,0 +1,123 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+concurrency:
+  group: release-${{ github.ref }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    strategy:
+      matrix:
+        include:
+          - name: Linux, amd64
+            runner: ubuntu-24.04
+            targets: x86_64-unknown-linux-musl
+          - name: Linux, arm64
+            runner: ubuntu-24.04-arm
+            targets: aarch64-unknown-linux-musl
+          - name: macOS
+            runner: macos-15-intel
+            targets: x86_64-apple-darwin aarch64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      TARGETS: ${{ matrix.targets }}
+      CC_x86_64_unknown_linux_musl: musl-gcc
+      CC_aarch64_unknown_linux_musl: musl-gcc
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Check the tag matches the version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          test "$GITHUB_REF_NAME" = "v$version"
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install the musl compiler
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends musl-tools
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build and package
+        run: |
+          mkdir dist
+          for target in $TARGETS; do
+            case $target in
+              x86_64-*) arch=amd64 ;;
+              *) arch=arm64 ;;
+            esac
+            case $target in
+              *-apple-darwin) os=macos ;;
+              *) os=linux ;;
+            esac
+            rustup target add "$target"
+            cargo build --locked --release --target "$target"
+            stage=$(mktemp -d)
+            cp "target/$target/release/provider-soup" LICENSE README.md "$stage/"
+            tar -C "$stage" -czf "dist/provider-soup-$os-$arch.tar.gz" provider-soup LICENSE README.md
+          done
+
+      - name: Run what this machine can run
+        run: |
+          for target in $TARGETS; do
+            case "$target:$(uname -m)" in
+              x86_64-*:x86_64 | aarch64-*:aarch64) "target/$target/release/provider-soup" --version ;;
+            esac
+          done
+
+      - name: Upload the archives
+        uses: actions/upload-artifact@v7
+        with:
+          name: archives-${{ matrix.runner }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download the archives
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: archives-*
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          for name in linux-amd64 linux-arm64 macos-amd64 macos-arm64; do
+            test -s "provider-soup-$name.tar.gz"
+          done
+          sha256sum -- *.tar.gz > SHA256SUMS
+          cp ../scripts/install.sh .
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "provider-soup $GITHUB_REF_NAME" --generate-notes -- *

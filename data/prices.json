@@ -1,4 +1,4 @@
-{"fetched":1798052126,"dated_differently":["gpt-4o","qwen3.5-plus"],"providers":{
+{"fetched":1798059793,"dated_differently":["gpt-4o","qwen3.5-plus"],"providers":{
 "abacus":{
 "MiniMaxAI/MiniMax-M3":[0.3,1.2],
 "MiniMaxAI/MiniMax-M3.1-Flash":[0.15,0.6,0.015],

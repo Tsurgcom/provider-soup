@@ -525,7 +525,7 @@ fn a_long_folder_name_works() {
 }
 
 const OLDER: &str = r#"
-import fcntl, http.server, json, os, signal, sys
+import fcntl, http.server, json, os, signal, socketserver, sys
 folder, port = sys.argv[1], int(sys.argv[2])
 record = open(f"{folder}/server-{port}.json", "w")
 fcntl.flock(record, fcntl.LOCK_EX)
@@ -538,7 +538,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
     def log_message(self, *args):
         pass
-server = http.server.HTTPServer(("127.0.0.1", port), Handler)
+socketserver.TCPServer.allow_reuse_address = True
+server = socketserver.TCPServer(("127.0.0.1", port), Handler)
 signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
 json.dump({"pid": os.getpid(), "port": port, "background": True}, record)
 record.flush()

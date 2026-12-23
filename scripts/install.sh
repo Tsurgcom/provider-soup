@@ -1,0 +1,78 @@
+#!/bin/sh
+# Install provider-soup for the current user from its GitHub releases.
+#
+#   curl -fsSL https://github.com/Tsurgcom/provider-soup/releases/latest/download/install.sh | sh
+#
+# PROVIDER_SOUP_VERSION  a version such as 0.1.0; the newest when unset
+# PROVIDER_SOUP_PREFIX   where the program goes; ~/.local/bin when unset
+
+set -eu
+
+die() {
+	echo "install.sh: $*" >&2
+	exit 1
+}
+
+main() {
+	releases=${PROVIDER_SOUP_RELEASES_URL:-https://github.com/Tsurgcom/provider-soup/releases}
+	prefix=${PROVIDER_SOUP_PREFIX:-${HOME:?HOME is not set}/.local/bin}
+	version=${PROVIDER_SOUP_VERSION:-}
+
+	case $(uname -s) in
+	Linux) os=linux ;;
+	Darwin) os=macos ;;
+	*) die "there are builds for Linux and macOS only" ;;
+	esac
+	case $(uname -m) in
+	x86_64 | amd64) arch=amd64 ;;
+	aarch64 | arm64) arch=arm64 ;;
+	*) die "there is no build for $(uname -m)" ;;
+	esac
+	if [ "$os" = macos ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 1 ]; then
+		arch=arm64
+	fi
+
+	for tool in curl tar awk; do
+		command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
+	done
+	if command -v sha256sum >/dev/null 2>&1; then
+		sum="sha256sum"
+	elif command -v shasum >/dev/null 2>&1; then
+		sum="shasum -a 256"
+	else
+		die "sha256sum or shasum is required"
+	fi
+
+	if [ -n "$version" ]; then
+		from="$releases/download/v${version#v}"
+	else
+		from="$releases/latest/download"
+	fi
+	archive=provider-soup-$os-$arch.tar.gz
+
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"' EXIT
+	trap 'exit 1' HUP INT TERM
+	curl -fsSL "$from/$archive" -o "$tmp/$archive" || die "could not download $from/$archive"
+	curl -fsSL "$from/SHA256SUMS" -o "$tmp/SHA256SUMS" || die "could not download $from/SHA256SUMS"
+
+	expected=$(awk -v name="$archive" '$2 == name { print $1 }' "$tmp/SHA256SUMS")
+	actual=$($sum "$tmp/$archive" | awk '{ print $1 }')
+	[ -n "$expected" ] && [ "$expected" = "$actual" ] || die "$archive does not match its checksum; nothing was installed"
+
+	tar -xzf "$tmp/$archive" -C "$tmp" provider-soup
+	chmod 755 "$tmp/provider-soup"
+	installed=$("$tmp/provider-soup" --version) || die "the program does not run here; nothing was installed"
+	mkdir -p "$prefix"
+	cp "$tmp/provider-soup" "$prefix/.provider-soup.new"
+	mv -f "$prefix/.provider-soup.new" "$prefix/provider-soup"
+
+	echo "Installed $installed in $prefix"
+	case ":$PATH:" in
+	*":$prefix:"*) ;;
+	*) echo "Add $prefix to your PATH to run it by name." ;;
+	esac
+	echo "Connect a provider with: provider-soup connect"
+}
+
+main

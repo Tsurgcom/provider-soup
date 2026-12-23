@@ -1,5 +1,7 @@
 # Developing provider-soup
 
+How the program works inside. [AGENTS.md](AGENTS.md) has the rules for changing it.
+
 provider-soup is one local program that gives a client a single API for every model provider. A client asks for `provider/model`, in the API format it already speaks, and gets the answer in that format. It is a separate program: it does not depend on Borril's crates, and Borril does not link it.
 
 ## How a request flows
@@ -89,21 +91,6 @@ smart = "anthropic/z"
 
 An alias moves on to its next model only after an error worth retrying, and only before any output was sent. Entries whose provider is not connected are skipped while another one is.
 
-## Who owns what
-
-| Files | Contents |
-| --- | --- |
-| `src/config.rs`, `registry.rs`, `ir.rs`, `error.rs`, `format.rs`, `lib.rs`, `build.rs`, `Cargo.toml` | Shared foundation. Ask before changing it. |
-| `src/format/openai_chat.rs` | `pub struct OpenaiChat;` and its `Codec` |
-| `src/format/openai_responses.rs` | `pub struct OpenaiResponses;` and its `Codec` |
-| `src/format/anthropic.rs` | `pub struct AnthropicMessages;` and its `Codec` |
-| `src/format/gemini.rs` | `pub struct Gemini;` and its `Codec` |
-| `src/paths.rs`, `credentials.rs`, `upstream.rs`, `router.rs`, `models.rs`, `prices.rs`, `server.rs`, `socket.rs`, `data/`, `scripts/` | The running proxy |
-| `src/cli.rs`, `main.rs`, `dashboard.rs` | Commands and the web page |
-| `providers/` | Provider files |
-
-Each file has tests in `tests/<name>.rs`.
-
 ## Interfaces between the parts
 
 ```rust
@@ -153,18 +140,3 @@ fn page(app: &App, models: &[Model]) -> String                           // HTML
 HTTP API: `POST /v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/messages/count_tokens` (only for providers with the Anthropic API), `/v1beta/models/{model}:generateContent` and `:streamGenerateContent`; `GET /v1/models`, `/v1/models/{id}`, `/v1beta/models`, `/v1beta/models/{id}`, `/health`, `/`. `GET /v1/models` also has `"unavailable": [{"provider", "message"}]` when a provider could not list its models. It and `GET /v1/models/{id}` give a model with a known price `"pricing": {"input", "output", "cache_read", "cache_write", "long_context", "source"}`, without the parts that are unknown; `long_context` is there only when true. The Gemini calls also work under `/v1`. A client that sends `x-goog-api-client` or `x-goog-api-key` gets models and errors in Gemini's shape there.
 
 Commands: `provider-soup providers [--json]`, `connect [PROVIDER]`, `disconnect PROVIDER`, `models [--json]`, `serve [--port N | --no-web]`, `start [--port N | --no-web]`, `close`, `stop`, `status [--json]`. `status --json` prints `{"running": bool, "outdated": bool, "socket": "/home/ada/.config/provider-soup/run/provider-soup.sock", "url": "http://127.0.0.1:8790/v1", "version": "0.1.0", "providers": [{"id", "name", "connected"}]}`.
-
-## Rules
-
-- Never call a model with a real key, and never read or change the user's real credentials or config. Test with local mock servers on port 0 and with `PROVIDER_SOUP_HOME` pointing at a temporary folder. Do not touch ports 8787 and 8788.
-- A key never appears in a log, an error, a page or a command's output.
-- Requests carry only the user's own credentials, through a provider's documented API. No shared keys, no posing as another client, no getting around a provider's limits.
-- On the web address, refuse any request whose `Host` is not localhost, an IP address or the configured name, and any `POST` whose `Origin` is a web page other than our own. Refuse any request whose `Sec-Fetch-Site` is `cross-site` or `same-site`, except opening `/` as a page. Never send permissive CORS headers. Listen on loopback by default.
-- Pass a provider's status, message and `Retry-After` through. Never turn a permanent error into one clients retry.
-- No `unsafe`, no `unwrap` on input from outside, no implementation comments. Public items get a `///` line saying what they do for the caller.
-- Do not name or compare with other proxy or router projects anywhere in the project.
-- Plain, short wording in everything a user reads.
-
-## Working in parallel
-
-Several agents share this folder and its `target/`. Edit only the files you own, with your edit tools rather than shell scripts. Someone else's half-finished file can break the build for a moment: wait and try again, and do not fix it. Build with `-j 2`. Run your own tests with `cargo test -j 2 --test <name>`. Do not commit, push, stash, reset, clean or switch branches. Stop only processes you started. The disk is nearly full, so make no extra build folders.

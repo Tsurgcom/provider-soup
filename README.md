@@ -4,7 +4,15 @@ provider-soup runs on your computer and gives your apps one address for every mo
 
 ## Install
 
-You need Linux or macOS and a current [Rust toolchain](https://rustup.rs).
+On Linux or macOS:
+
+```sh
+curl -fsSL https://github.com/Tsurgcom/provider-soup/releases/latest/download/install.sh | sh
+```
+
+It checks the download and puts `provider-soup` in `~/.local/bin`. Run it again to update. `PROVIDER_SOUP_PREFIX` names another folder and `PROVIDER_SOUP_VERSION` a version. The [releases](https://github.com/Tsurgcom/provider-soup/releases) also have the archives.
+
+To build it instead, with a current [Rust toolchain](https://rustup.rs):
 
 ```sh
 cargo install --locked --git https://github.com/Tsurgcom/provider-soup
