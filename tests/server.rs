@@ -1272,10 +1272,7 @@ async fn a_fallback_is_used_only_for_transient_failures_before_output() {
 
 #[tokio::test]
 async fn a_provider_that_cannot_be_reached_is_reported() {
-    let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", free.local_addr().unwrap());
-    drop(free);
-    let config = provider("openai_chat", &url, "");
+    let config = provider("openai_chat", "http://127.0.0.1:1", "");
     let soup = Soup::with(vec![("p", config)], "", |_| {}).await;
     let response = soup.chat("p/m", false).await;
     assert_eq!(response.status(), 502);

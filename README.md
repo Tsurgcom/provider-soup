@@ -34,10 +34,11 @@ The API is at `http://127.0.0.1:8790/v1`. Open <http://127.0.0.1:8790/> for a pa
 | `provider-soup disconnect PROVIDER` | Forgets it |
 | `provider-soup models` | Lists the models of the connected providers and what they cost |
 | `provider-soup start`, `stop` | Runs it in the background, and stops it |
+| `provider-soup close` | Closes the web address and keeps running for Borril |
 | `provider-soup serve` | Runs it in this terminal |
 | `provider-soup status` | Shows whether it is running, what is connected and what is wrong |
 
-`connect` and `disconnect` also take a provider's name. `stop` and `status` find every server that uses the same settings folder, including ones started with `serve`. `start` and `serve` take `--port N`. `providers`, `models` and `status` take `--json`. `models --sort price` lists the cheapest input first. Commands exit with 0 for success, 1 for failure, 2 for wrong usage and 130 when you cancel.
+`connect` and `disconnect` also take a provider's name. `start` and `serve` take `--port N`. `providers`, `models` and `status` take `--json`. `models --sort price` lists the cheapest input first. Commands exit with 0 for success, 1 for failure, 2 for wrong usage and 130 when you cancel.
 
 In a script, send the key on standard input:
 
@@ -52,6 +53,12 @@ provider-soup connect ollama --set address=http://127.0.0.1:11434
 ```
 
 A built-in provider that needs a key also counts as connected when its usual environment variable, such as `OPENAI_API_KEY`, is set where provider-soup runs. `status` names the variable.
+
+## Use it from Borril
+
+Borril starts provider-soup when it needs it and reaches it through a private socket that only your user can open, so no web address is open. To open the page or connect other apps, run `provider-soup start`: the same server opens the address, and running answers continue. `provider-soup close` closes it again.
+
+Only one server runs for each settings folder. In the background and without a web address, it stops after 30 minutes without use, and Borril starts it again. `start` replaces a server of the older version that had no socket, and keeps its address and your keys.
 
 ## Connect an app
 
@@ -168,7 +175,7 @@ The web page also estimates what each provider has cost since provider-soup star
 
 ## Security
 
-- It listens only on `127.0.0.1`. Every program on your computer can use it, and so spend with your keys: it does not ask apps for a password.
+- Only programs run by your user can use the socket. While the web address is open, every program and user on your computer can use it, and so spend with your keys: it does not ask apps for a password. It listens only on `127.0.0.1`, and `provider-soup close` closes it.
 - Keys are saved as plain text in `~/.config/provider-soup/credentials.toml`, which only your user can read. They are sent only to their own provider, and are left out of pages, logs and errors.
 - A provider file decides where your key and your requests go. Read a file from someone else before you use it, above all its `base_url`, and check the address `connect` shows. A saved key is used only for the address it was given for.
 - Web pages cannot use the API, and requests by an unknown host name are refused. If you reach it by another name, for example through your own reverse proxy, add the name to `config.toml` above any `[section]`: `hosts = ["soup.lan"]`.

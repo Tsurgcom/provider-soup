@@ -10,28 +10,33 @@ use crate::models::{self, Model};
 use crate::prices::{self, CATALOG_URL, Prices};
 use crate::registry::Registry;
 use crate::router::{self, Settings, Target};
+use crate::socket::Socket;
 use crate::upstream::{self, RawObject, SseDecoder};
 use axum::body::Body;
+use axum::extract::connect_info::Connected;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
+use axum::serve::{IncomingStream, Listener};
 use axum::{Json, Router};
 use bytes::Bytes;
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::future::{Future, IntoFuture};
+use std::future::Future;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
-use tokio::sync::{oneshot, watch};
+use tokio::net::TcpListener;
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
@@ -132,6 +137,8 @@ pub struct Limits {
     pub price_check: Duration,
     /// How long running answers may continue after shutdown begins.
     pub shutdown: Duration,
+    /// How long a server without a web address runs on without a connection, or forever.
+    pub idle: Option<Duration>,
 }
 
 impl Default for Limits {
@@ -148,6 +155,7 @@ impl Default for Limits {
             page: Duration::from_secs(1),
             price_check: Duration::from_secs(60),
             shutdown: Duration::from_secs(10),
+            idle: None,
         }
     }
 }
@@ -308,35 +316,281 @@ impl App {
     }
 }
 
-/// Serves the API on `listener` until `shutdown` resolves, then lets running answers finish for
-/// a short time.
+/// Where a server listens when it starts.
+#[derive(Debug, Default)]
+pub struct Listening {
+    /// The private socket. Only through it can a web address be opened or closed later.
+    pub socket: Option<Socket>,
+    /// The web address.
+    pub web: Option<TcpListener>,
+}
+
+impl From<TcpListener> for Listening {
+    fn from(web: TcpListener) -> Self {
+        Self {
+            socket: None,
+            web: Some(web),
+        }
+    }
+}
+
+impl From<Socket> for Listening {
+    fn from(socket: Socket) -> Self {
+        Self {
+            socket: Some(socket),
+            web: None,
+        }
+    }
+}
+
+/// Serves the API until `shutdown` resolves or [`Limits::idle`] has passed, then lets running
+/// answers finish for a short time.
 ///
 /// # Errors
 ///
-/// Returns why serving stopped early, or what is wrong with `config.toml`.
+/// Returns what is wrong with a listener or with `config.toml`.
 pub async fn serve(
-    listener: tokio::net::TcpListener,
+    on: impl Into<Listening>,
     app: App,
     shutdown: impl Future<Output = ()>,
 ) -> std::io::Result<()> {
     app.settings()
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.message))?;
-    let (stop, stopped) = oneshot::channel::<()>();
-    let server = axum::serve(listener, routes(app.clone())).with_graceful_shutdown(async {
-        let _ = stopped.await;
-    });
-    let mut server = pin!(server.into_future());
-    tokio::select! {
-        result = &mut server => return result,
-        () = prices::keep_fresh(app.clone()) => {}
-        () = shutdown => {}
+    let Listening { socket, web } = on.into();
+    let (opened, mut to_serve) = mpsc::unbounded_channel();
+    let control = Control {
+        app: app.clone(),
+        web: Arc::default(),
+        opened,
+        connections: Arc::default(),
+    };
+    let mut running = JoinSet::new();
+    if let Some(web) = web {
+        control.serve_web(&mut control.web(), web)?;
     }
-    let _ = stop.send(());
-    if let Ok(result) = timeout(app.limits.shutdown, &mut server).await {
-        return result;
+    let (stop, stopped) = oneshot::channel();
+    if let Some(socket) = socket {
+        let routes = routes(app.clone()).merge(control_routes(control.clone()));
+        running.spawn(run(socket, routes, control.connections.clone(), stopped));
     }
-    app.stopping.send_replace(true);
-    timeout(LAST_WORDS_WAIT, server).await.unwrap_or(Ok(()))
+    let mut shutdown = pin!(shutdown);
+    let mut prices = pin!(prices::keep_fresh(app.clone()));
+    let mut unused = pin!(control.unused());
+    loop {
+        tokio::select! {
+            Some(Opened { web, closed }) = to_serve.recv() => {
+                let routes = guarded_routes(app.clone());
+                running.spawn(run(web, routes, control.connections.clone(), closed));
+            }
+            Some(_) = running.join_next() => {}
+            () = &mut prices => {}
+            () = &mut unused => break,
+            () = &mut shutdown => break,
+        }
+    }
+    drop(stop);
+    to_serve.close();
+    control.web().take();
+    let mut finished = pin!(async { while running.join_next().await.is_some() {} });
+    if timeout(app.limits.shutdown, &mut finished).await.is_err() {
+        app.stopping.send_replace(true);
+        let _ = timeout(LAST_WORDS_WAIT, finished).await;
+    }
+    Ok(())
+}
+
+async fn run<L>(
+    listener: L,
+    routes: Router,
+    connections: Arc<Connections>,
+    stop: oneshot::Receiver<()>,
+) where
+    L: Listener,
+{
+    let counted = Counted {
+        listener,
+        connections,
+    };
+    let service = routes.into_make_service_with_connect_info::<Connection>();
+    let _ = axum::serve(counted, service)
+        .with_graceful_shutdown(async {
+            let _ = stop.await;
+        })
+        .await;
+}
+
+#[derive(Debug)]
+struct Connections(Mutex<(usize, Instant)>);
+
+impl Default for Connections {
+    fn default() -> Self {
+        Self(Mutex::new((0, Instant::now())))
+    }
+}
+
+impl Connections {
+    fn change(&self, change: impl FnOnce(usize) -> usize) {
+        let mut open = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        *open = (change(open.0), Instant::now());
+    }
+
+    fn none_for(&self, time: Duration) -> bool {
+        let (open, since) = *self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        open == 0 && since.elapsed() >= time
+    }
+}
+
+#[derive(Debug)]
+struct Counting(Arc<Connections>);
+
+impl Drop for Counting {
+    fn drop(&mut self) {
+        self.0.change(|open| open - 1);
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Connection(#[expect(dead_code, reason = "held while the connection is open")] Arc<Counting>);
+
+impl<L: Listener> Connected<IncomingStream<'_, Counted<L>>> for Connection {
+    fn connect_info(stream: IncomingStream<'_, Counted<L>>) -> Self {
+        stream.remote_addr().clone()
+    }
+}
+
+struct Counted<L> {
+    listener: L,
+    connections: Arc<Connections>,
+}
+
+impl<L> Counted<L> {
+    fn count(&self) -> Connection {
+        self.connections.change(|open| open + 1);
+        Connection(Arc::new(Counting(self.connections.clone())))
+    }
+}
+
+impl<L: Listener> Listener for Counted<L> {
+    type Io = L::Io;
+    type Addr = Connection;
+
+    async fn accept(&mut self) -> (L::Io, Connection) {
+        let (stream, _) = self.listener.accept().await;
+        (stream, self.count())
+    }
+
+    fn local_addr(&self) -> std::io::Result<Connection> {
+        self.listener.local_addr().map(|_| self.count())
+    }
+}
+
+struct Web {
+    url: String,
+    _close: oneshot::Sender<()>,
+}
+
+struct Opened {
+    web: TcpListener,
+    closed: oneshot::Receiver<()>,
+}
+
+#[derive(Clone)]
+struct Control {
+    app: App,
+    web: Arc<Mutex<Option<Web>>>,
+    opened: mpsc::UnboundedSender<Opened>,
+    connections: Arc<Connections>,
+}
+
+#[derive(Deserialize)]
+struct Port {
+    port: u16,
+}
+
+impl Control {
+    fn web(&self) -> MutexGuard<'_, Option<Web>> {
+        self.web.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn serve_web(&self, open: &mut Option<Web>, web: TcpListener) -> std::io::Result<String> {
+        let url = format!("http://{}/v1", web.local_addr()?);
+        let (close, closed) = oneshot::channel();
+        self.opened
+            .send(Opened { web, closed })
+            .map_err(|_| std::io::Error::other("provider-soup is stopping"))?;
+        *open = Some(Web {
+            url: url.clone(),
+            _close: close,
+        });
+        Ok(url)
+    }
+
+    fn open(&self, port: u16) -> Result<Value, Error> {
+        let mut open = self.web();
+        if let Some(web) = &*open {
+            return Ok(json!({"url": web.url, "opened": false}));
+        }
+        listen(port)
+            .and_then(|web| self.serve_web(&mut open, web))
+            .map(|url| json!({"url": url, "opened": true}))
+            .map_err(|error| Error::new(409, "address_unavailable", port_problem(port, &error)))
+    }
+
+    async fn unused(&self) {
+        let Some(time) = self.app.limits.idle else {
+            return std::future::pending().await;
+        };
+        loop {
+            sleep(time / 20).await;
+            if self.web().is_none() && self.connections.none_for(time) {
+                return;
+            }
+        }
+    }
+}
+
+/// Listens on a port of this computer's own address.
+///
+/// # Errors
+///
+/// Returns why it cannot; [`port_problem`] puts that in words.
+pub fn listen(port: u16) -> std::io::Result<TcpListener> {
+    let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+    listener.set_nonblocking(true)?;
+    TcpListener::from_std(listener)
+}
+
+/// What to tell a user whose port could not be opened.
+pub fn port_problem(port: u16, error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::AddrInUse {
+        format!("Port {port} is already in use by another program. Choose another with --port.")
+    } else {
+        format!("Could not listen on port {port}: {error}")
+    }
+}
+
+fn control_routes(control: Control) -> Router {
+    let show = async |State(control): State<Control>| {
+        let url = control.web().as_ref().map(|web| web.url.clone());
+        Json(json!({"url": url}))
+    };
+    let open = async |State(control): State<Control>, Json(Port { port }): Json<Port>| {
+        control.open(port).map_or_else(
+            |error| own_error(false, &error),
+            |web| Json(web).into_response(),
+        )
+    };
+    let close = async |State(control): State<Control>| {
+        let closed = control.web().take().is_some();
+        Json(json!({"closed": closed}))
+    };
+    Router::new()
+        .route("/control/web", get(show).put(open).delete(close))
+        .with_state(control)
+}
+
+fn guarded_routes(app: App) -> Router {
+    routes(app.clone()).layer(middleware::from_fn_with_state(app, guard))
 }
 
 fn routes(app: App) -> Router {
@@ -353,7 +607,6 @@ fn routes(app: App) -> Router {
         .route("/v1beta/models/{*call}", get(one_model).post(gemini))
         .fallback(unknown_route)
         .method_not_allowed_fallback(wrong_method)
-        .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
 }
 

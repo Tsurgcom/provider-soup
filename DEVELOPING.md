@@ -4,12 +4,24 @@ provider-soup is one local program that gives a client a single API for every mo
 
 ## How a request flows
 
-1. `server.rs` accepts it on `127.0.0.1:8790` and picks the client's `Codec` from the path.
+1. `server.rs` accepts it on the socket or the web address and picks the client's `Codec` from the path.
 2. `router.rs` turns the model name into one or more targets, in the order to try them.
 3. `upstream.rs` adds credentials and the provider's rules, sends it, and reads the answer.
 4. The client's codec writes the answer back, streamed or whole.
 
 When the client and the provider speak the same format, the body and the stream pass through without conversion, apart from the model name, the provider's `[request]` rules and usage counting, so no field is lost. Two things may be taken out: signatures from another format, and the usage chunk of a chat stream when the client did not ask for one. Otherwise both sides go through `ir.rs`.
+
+## The socket and the web address
+
+Exactly one server runs for each settings folder: it holds a lock on `server.json` there, which records its process and its socket. It always listens on a Unix socket and, when asked, on a web address, `127.0.0.1:8790` or another port. Both serve the same HTTP API.
+
+- The socket is `run/provider-soup.sock` in the settings folder. When that path is longer than 100 bytes, it is `/tmp/provider-soup-<user ID>/<hash>.sock` instead, where the hash is the FNV-1a 64 of the long path in 16 hexadecimal digits. Nothing in the environment but the settings folder changes it.
+- Its folder is 0700 and belongs to the user, the socket is 0600, and every connection must come from the same user ID. So the Host, Origin and Sec-Fetch checks apply only to the web address.
+- A socket file is replaced only by the server that holds the lock, and only when nobody accepts connections on it.
+- `/control/web` exists only on the socket: `GET` gives `{"url"}`, `PUT` with `{"port"}` opens the web address and gives `{"url", "opened"}`, and `DELETE` closes it and gives `{"closed"}`. Running answers continue. An address that is already open stays as it is.
+- `start --no-web`, which Borril runs, opens no web address and leaves an open one alone. It returns once the socket answers. Starting twice at once leaves one server, and both succeed.
+- A background server without a web address stops after 30 minutes without an open connection (`Limits::idle`). Its counters are lost then. A client starts it again when the socket is missing, refuses the connection or closes it before any answer.
+- Servers from before the socket hold a lock on `server-<port>.json`. `status` calls them outdated, and `start` stops them, lets running answers finish, and takes over their port.
 
 ## Providers are data
 
@@ -86,7 +98,7 @@ An alias moves on to its next model only after an error worth retrying, and only
 | `src/format/openai_responses.rs` | `pub struct OpenaiResponses;` and its `Codec` |
 | `src/format/anthropic.rs` | `pub struct AnthropicMessages;` and its `Codec` |
 | `src/format/gemini.rs` | `pub struct Gemini;` and its `Codec` |
-| `src/paths.rs`, `credentials.rs`, `upstream.rs`, `router.rs`, `models.rs`, `prices.rs`, `server.rs`, `data/`, `scripts/` | The running proxy |
+| `src/paths.rs`, `credentials.rs`, `upstream.rs`, `router.rs`, `models.rs`, `prices.rs`, `server.rs`, `socket.rs`, `data/`, `scripts/` | The running proxy |
 | `src/cli.rs`, `main.rs`, `dashboard.rs` | Commands and the web page |
 | `providers/` | Provider files |
 
@@ -127,7 +139,12 @@ fn settings_problem(app: &App) -> Option<Error>                          // what
 // server.rs
 struct App { registry, credentials, client, .. }                         // Clone, cheap
 fn App::new(registry: Registry, credentials: Credentials) -> App
-async fn serve(listener: tokio::net::TcpListener, app: App, shutdown: impl Future<Output = ()>) -> std::io::Result<()>
+struct Listening { socket: Option<Socket>, web: Option<TcpListener> }    // made from either one with into()
+async fn serve(on: impl Into<Listening>, app: App, shutdown: impl Future<Output = ()>) -> std::io::Result<()>
+
+// socket.rs
+fn path(home: &Path) -> std::io::Result<PathBuf>                         // where the server of a settings folder listens
+async fn Socket::bind(path: &Path) -> std::io::Result<Socket>
 
 // dashboard.rs
 fn page(app: &App, models: &[Model]) -> String                           // HTML for GET /
@@ -135,14 +152,14 @@ fn page(app: &App, models: &[Model]) -> String                           // HTML
 
 HTTP API: `POST /v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/messages/count_tokens` (only for providers with the Anthropic API), `/v1beta/models/{model}:generateContent` and `:streamGenerateContent`; `GET /v1/models`, `/v1/models/{id}`, `/v1beta/models`, `/v1beta/models/{id}`, `/health`, `/`. `GET /v1/models` also has `"unavailable": [{"provider", "message"}]` when a provider could not list its models. It and `GET /v1/models/{id}` give a model with a known price `"pricing": {"input", "output", "cache_read", "cache_write", "long_context", "source"}`, without the parts that are unknown; `long_context` is there only when true. The Gemini calls also work under `/v1`. A client that sends `x-goog-api-client` or `x-goog-api-key` gets models and errors in Gemini's shape there.
 
-Commands: `provider-soup providers [--json]`, `connect [PROVIDER]`, `disconnect PROVIDER`, `models [--json]`, `serve [--port N]`, `start`, `stop`, `status [--json]`. `status --json` prints `{"running": bool, "url": "http://127.0.0.1:8790/v1", "version": "0.1.0", "providers": [{"id", "name", "connected"}]}`.
+Commands: `provider-soup providers [--json]`, `connect [PROVIDER]`, `disconnect PROVIDER`, `models [--json]`, `serve [--port N | --no-web]`, `start [--port N | --no-web]`, `close`, `stop`, `status [--json]`. `status --json` prints `{"running": bool, "outdated": bool, "socket": "/home/ada/.config/provider-soup/run/provider-soup.sock", "url": "http://127.0.0.1:8790/v1", "version": "0.1.0", "providers": [{"id", "name", "connected"}]}`.
 
 ## Rules
 
 - Never call a model with a real key, and never read or change the user's real credentials or config. Test with local mock servers on port 0 and with `PROVIDER_SOUP_HOME` pointing at a temporary folder. Do not touch ports 8787 and 8788.
 - A key never appears in a log, an error, a page or a command's output.
 - Requests carry only the user's own credentials, through a provider's documented API. No shared keys, no posing as another client, no getting around a provider's limits.
-- Refuse any request whose `Host` is not localhost, an IP address or the configured name, and any `POST` whose `Origin` is a web page other than our own. Refuse any request whose `Sec-Fetch-Site` is `cross-site` or `same-site`, except opening `/` as a page. Never send permissive CORS headers. Listen on loopback by default.
+- On the web address, refuse any request whose `Host` is not localhost, an IP address or the configured name, and any `POST` whose `Origin` is a web page other than our own. Refuse any request whose `Sec-Fetch-Site` is `cross-site` or `same-site`, except opening `/` as a page. Never send permissive CORS headers. Listen on loopback by default.
 - Pass a provider's status, message and `Retry-After` through. Never turn a permanent error into one clients retry.
 - No `unsafe`, no `unwrap` on input from outside, no implementation comments. Public items get a `///` line saying what they do for the caller.
 - Do not name or compare with other proxy or router projects anywhere in the project.

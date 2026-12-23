@@ -6,10 +6,13 @@ use crate::error::Error;
 use crate::models::Model;
 use crate::registry::Registry;
 use crate::router::settings_problem;
-use crate::server::{self, App};
+use crate::server::{self, App, Listening};
+use crate::socket::{self, Socket};
 use crate::{models, paths, upstream};
 use clap::{Parser, Subcommand};
 use futures::future::join_all;
+use reqwest::Method;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::cmp::Ordering;
@@ -28,6 +31,8 @@ use tokio::signal::unix::{SignalKind, signal};
 pub const DEFAULT_PORT: u16 = 8790;
 
 const START_LOCK: &str = ".start.lock";
+const STATE_FILE: &str = "server.json";
+const WEB: &str = "/control/web";
 const LOG_FILE: &str = "server.log";
 const UNSAVED_KEY: &str = "provider-soup-key";
 const MAX_KEY_BYTES: u64 = 64 * 1024;
@@ -35,6 +40,8 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 const START_TIMEOUT: Duration = Duration::from_secs(15);
 const STOP_TIMEOUT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(50);
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
+const IDLE: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Parser)]
 #[command(
@@ -83,18 +90,18 @@ enum Command {
     },
     /// Run in this terminal until Ctrl-C
     Serve {
-        /// The port to listen on
-        #[arg(long, value_name = "N", default_value_t = DEFAULT_PORT)]
-        port: u16,
+        #[command(flatten)]
+        web: Web,
         #[arg(long, hide = true)]
         background: bool,
     },
-    /// Run in the background
+    /// Run in the background, or open the web address of the one that runs
     Start {
-        /// The port to listen on [default: 8790]
-        #[arg(long, value_name = "N")]
-        port: Option<u16>,
+        #[command(flatten)]
+        web: Web,
     },
+    /// Close the web address and keep running for programs that use the socket
+    Close,
     /// Stop it, however it was started
     Stop,
     /// Show whether it is running and what is connected
@@ -103,6 +110,22 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Clone, Copy, clap::Args)]
+struct Web {
+    /// The port of the web address [default: 8790]
+    #[arg(long, value_name = "N")]
+    port: Option<u16>,
+    /// Open no web address, only the socket that programs such as Borril use
+    #[arg(long, conflicts_with = "port")]
+    no_web: bool,
+}
+
+impl Web {
+    fn wanted(self) -> Option<u16> {
+        (!self.no_web).then(|| self.port.unwrap_or(DEFAULT_PORT))
+    }
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -180,8 +203,9 @@ async fn execute(command: Command) -> Outcome {
         } => connect(&home, provider, &set, no_check).await,
         Command::Disconnect { provider } => disconnect(&home, &provider),
         Command::Models { json, sort } => list_models(&home, json, sort).await,
-        Command::Serve { port, background } => serve(&home, port, background).await,
-        Command::Start { port } => start(&home, port).await,
+        Command::Serve { web, background } => serve(&home, web, background).await,
+        Command::Start { web } => start(&home, web).await,
+        Command::Close => close(&home).await,
         Command::Stop => stop(&home).await,
         Command::Status { json } => status(&home, json).await,
     }
@@ -255,8 +279,12 @@ impl Home {
         Ok(App::new(registry, credentials))
     }
 
-    fn state_path(&self, port: u16) -> PathBuf {
-        self.dir.join(format!("server-{port}.json"))
+    fn state_path(&self) -> PathBuf {
+        self.dir.join(STATE_FILE)
+    }
+
+    fn socket(&self) -> Outcome<PathBuf> {
+        socket::path(&self.dir).map_err(|e| failed(format!("Could not find the socket: {e}")))
     }
 
     fn log_path(&self) -> PathBuf {
@@ -540,8 +568,8 @@ impl Report {
         report
     }
 
-    async fn from_server(port: u16) -> Option<Self> {
-        let list = ask(port, "/v1/models", CHECK_TIMEOUT).await?;
+    async fn from_server(server: &Server) -> Option<Self> {
+        let list = server.ask("/v1/models", CHECK_TIMEOUT).await?;
         let mut report = Self {
             from_server: true,
             ..Self::default()
@@ -949,24 +977,24 @@ async fn connect(home: &Home, id: Option<String>, set: &[String], no_check: bool
         text.push_str(&format!("Its key is read from {name} and is not saved.\n"));
     }
     let has_models = matches!(verdict, Check::Works(Some(1..)));
-    let server = running(home).await;
+    let server = servers(home).await.into_iter().find(|s| s.answers);
     let report = match &server {
-        Some((state, true)) => Report::from_server(state.port).await,
-        _ => None,
+        Some(server) => Report::from_server(server).await,
+        None => None,
     };
     match server {
-        Some((_, true))
-            if has_models && report.is_some_and(|report| !report.models.contains_key(&id)) =>
-        {
+        Some(_) if has_models && report.is_some_and(|report| !report.models.contains_key(&id)) => {
             text.push_str(
                 "\nRestart provider-soup to use it:\n\n  provider-soup stop\n  provider-soup start\n",
             );
         }
-        Some((state, true)) => text.push_str(&format!(
-            "\nUse it at {} with models named {id}/MODEL. List them with:\n\n  provider-soup models\n",
-            url(state.port)
-        )),
-        _ => text.push_str("\nNow start provider-soup and see the models:\n\n  provider-soup start\n  provider-soup models\n"),
+        Some(server) => {
+            let place = server.url.map_or_else(String::new, |url| format!(" at {url}"));
+            text.push_str(&format!(
+                "\nUse it{place} with models named {id}/MODEL. List them with:\n\n  provider-soup models\n"
+            ));
+        }
+        None => text.push_str("\nNow start provider-soup and see the models:\n\n  provider-soup start\n  provider-soup models\n"),
     }
     print(&text)
 }
@@ -1243,11 +1271,16 @@ fn disconnect(home: &Home, name: &str) -> Outcome {
     })
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct State {
     pid: u32,
+    socket: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct OlderState {
+    pid: u32,
     port: u16,
-    background: bool,
 }
 
 struct StateLock {
@@ -1257,7 +1290,7 @@ struct StateLock {
 impl StateLock {
     async fn take(home: &Home, state: &State) -> Outcome<Option<Self>> {
         home.create()?;
-        let path = home.state_path(state.port);
+        let path = home.state_path();
         let fail = |e: std::io::Error| failed(format!("Could not write {}: {e}", path.display()));
         let mut file = OpenOptions::new()
             .read(true)
@@ -1275,6 +1308,7 @@ impl StateLock {
                     file.write_all(text.as_bytes()).map_err(fail)?;
                     return Ok(Some(Self { file }));
                 }
+                Err(TryLockError::WouldBlock) if held::<State>(&path).is_some() => return Ok(None),
                 Err(TryLockError::WouldBlock) => tokio::time::sleep(POLL).await,
                 Err(TryLockError::Error(e)) => return Err(fail(e)),
             }
@@ -1289,114 +1323,192 @@ impl Drop for StateLock {
     }
 }
 
-fn recorded(home: &Home) -> Vec<State> {
-    let Ok(entries) = std::fs::read_dir(&home.dir) else {
-        return Vec::new();
-    };
-    let mut states: Vec<State> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-            let port = name.strip_prefix("server-")?.strip_suffix(".json")?;
-            let port = port.parse().ok()?;
-            recorded_at(home, port).filter(|state| state.port == port)
-        })
-        .collect();
-    states.sort_by_key(|state| (!state.background, state.port));
-    states
-}
-
-fn recorded_at(home: &Home, port: u16) -> Option<State> {
-    let mut file = File::open(home.state_path(port)).ok()?;
+fn held<T: DeserializeOwned>(path: &Path) -> Option<T> {
+    let mut file = File::open(path).ok()?;
     match file.try_lock_shared() {
         Err(TryLockError::WouldBlock) => {}
         _ => return None,
     }
     let mut text = String::new();
-    file.rewind().ok()?;
     file.read_to_string(&mut text).ok()?;
     serde_json::from_str(&text).ok()
 }
 
-async fn ask(port: u16, path: &str, wait: Duration) -> Option<Value> {
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(wait)
-        .build()
-        .ok()?;
-    let response = client
-        .get(format!("http://127.0.0.1:{port}{path}"))
-        .send()
-        .await
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    response.json().await.ok()
-}
-
-async fn confirmed(state: &State) -> bool {
-    let health = ask(state.port, "/health", Duration::from_secs(2)).await;
-    health.is_some_and(|health| {
-        health["name"] == "provider-soup" && health["pid"].as_u64() == Some(state.pid.into())
-    })
-}
-
-async fn servers(home: &Home) -> Vec<(State, bool)> {
-    join_all(recorded(home).into_iter().map(|state| async move {
-        let confirmed = confirmed(&state).await;
-        (state, confirmed)
-    }))
-    .await
-}
-
-async fn running(home: &Home) -> Option<(State, bool)> {
-    let mut servers = servers(home).await;
-    servers.sort_by_key(|(_, confirmed)| !confirmed);
-    servers.into_iter().next()
-}
-
-fn url(port: u16) -> String {
-    format!("http://127.0.0.1:{port}/v1")
-}
-
-async fn serve(home: &Home, port: u16, background: bool) -> Outcome {
-    let app = home.app()?;
-    app.settings()?;
-    let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
-        Ok(listener) => listener,
-        Err(error) if error.kind() == ErrorKind::AddrInUse => {
-            return Err(failed(if recorded_at(home, port).is_some() {
-                format!("provider-soup is already running at {}", url(port))
-            } else {
-                format!(
-                    "Port {port} is already in use by another program. Choose another with --port."
-                )
-            }));
-        }
-        Err(error) => return Err(failed(format!("Could not listen on port {port}: {error}"))),
+fn older_records(home: &Home) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(&home.dir).into_iter().flatten().flatten();
+    let is_record = |name: &str| {
+        name.strip_prefix("server-")
+            .and_then(|rest| rest.strip_suffix(".json"))
+            .is_some_and(|port| port.parse::<u16>().is_ok())
     };
-    let port = listener
-        .local_addr()
-        .map_err(|e| failed(e.to_string()))?
-        .port();
+    let mut records: Vec<PathBuf> = entries
+        .filter(|entry| entry.file_name().to_str().is_some_and(is_record))
+        .map(|entry| entry.path())
+        .collect();
+    records.sort();
+    records
+}
+
+fn remove_older_records(home: &Home) {
+    for path in older_records(home) {
+        if File::open(&path).is_ok_and(|file| file.try_lock().is_ok()) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+enum Reach {
+    Socket(PathBuf),
+    Port(u16),
+}
+
+struct Server {
+    pid: u32,
+    record: PathBuf,
+    reach: Reach,
+    url: Option<String>,
+    answers: bool,
+}
+
+impl Server {
+    fn new(pid: u32, record: PathBuf, reach: Reach) -> Self {
+        let url = match reach {
+            Reach::Port(port) => Some(format!("http://127.0.0.1:{port}/v1")),
+            Reach::Socket(_) => None,
+        };
+        Self {
+            pid,
+            record,
+            reach,
+            url,
+            answers: false,
+        }
+    }
+
+    fn is_older(&self) -> bool {
+        matches!(self.reach, Reach::Port(_))
+    }
+
+    fn is_recorded(&self) -> bool {
+        if self.is_older() {
+            held(&self.record).is_some_and(|state: OlderState| state.pid == self.pid)
+        } else {
+            held(&self.record).is_some_and(|state: State| state.pid == self.pid)
+        }
+    }
+
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        wait: Duration,
+    ) -> reqwest::Result<reqwest::Response> {
+        let client = reqwest::Client::builder().no_proxy().timeout(wait);
+        let (client, origin) = match &self.reach {
+            Reach::Socket(path) => (
+                client.unix_socket(path.as_path()),
+                "http://localhost".to_owned(),
+            ),
+            Reach::Port(port) => (client, format!("http://127.0.0.1:{port}")),
+        };
+        let mut request = client.build()?.request(method, format!("{origin}{path}"));
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        request.send().await
+    }
+
+    async fn ask(&self, path: &str, wait: Duration) -> Option<Value> {
+        let response = self.send(Method::GET, path, None, wait).await.ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        response.json().await.ok()
+    }
+
+    async fn change_web(&self, method: Method, body: Option<Value>) -> Outcome<Value> {
+        let fail = |e: reqwest::Error| failed(format!("The server did not answer: {e}"));
+        let sent = self.send(method, WEB, body, CHECK_TIMEOUT).await;
+        let answer: Value = sent.map_err(fail)?.json().await.map_err(fail)?;
+        match answer["error"]["message"].as_str() {
+            Some(message) => Err(failed(clean_lines(message))),
+            None => Ok(answer),
+        }
+    }
+
+    async fn look(mut self) -> Self {
+        self.answers = self
+            .ask("/health", ANSWER_TIMEOUT)
+            .await
+            .is_some_and(|health| {
+                health["name"] == "provider-soup" && health["pid"].as_u64() == Some(self.pid.into())
+            });
+        if self.answers && !self.is_older() {
+            let web = self.ask(WEB, ANSWER_TIMEOUT).await;
+            self.url = web.and_then(|web| Some(web["url"].as_str()?.to_owned()));
+        }
+        self
+    }
+}
+
+async fn servers(home: &Home) -> Vec<Server> {
+    let record = home.state_path();
+    let current = held(&record)
+        .map(|state: State| Server::new(state.pid, record, Reach::Socket(state.socket)));
+    let older = older_records(home).into_iter().filter_map(|record| {
+        let state: OlderState = held(&record)?;
+        Some(Server::new(state.pid, record, Reach::Port(state.port)))
+    });
+    join_all(current.into_iter().chain(older).map(Server::look)).await
+}
+
+fn running_at(url: Option<&str>) -> String {
+    match url {
+        Some(url) => format!("provider-soup is running at {url}"),
+        None => "provider-soup is running without a web address.".into(),
+    }
+}
+
+async fn serve(home: &Home, web: Web, background: bool) -> Outcome {
+    let mut app = home.app()?;
+    app.settings()?;
+    app.limits.idle = background.then_some(IDLE);
+    if let Some(older) = servers(home).await.into_iter().find(Server::is_older) {
+        return Err(failed(format!(
+            "An older version of provider-soup is running at {}. Replace it with: provider-soup start",
+            older.url.unwrap_or_default()
+        )));
+    }
     let state = State {
         pid: std::process::id(),
-        port,
-        background,
+        socket: home.socket()?,
     };
     let watch = |kind| signal(kind).map_err(|e| failed(format!("Could not watch signals: {e}")));
     let mut interrupt = watch(SignalKind::interrupt())?;
     let mut terminate = watch(SignalKind::terminate())?;
     let mut hangup = watch(SignalKind::hangup())?;
-    let lock = StateLock::take(home, &state).await?;
-    if lock.is_none() {
+    let Some(lock) = StateLock::take(home, &state).await? else {
+        let other = servers(home).await.into_iter().next();
+        let place = other
+            .and_then(|other| other.url)
+            .map_or_else(String::new, |url| format!(" at {url}"));
         return Err(failed(format!(
-            "Another program holds {}.",
-            home.state_path(port).display()
+            "provider-soup is already running{place}. Stop it with: provider-soup stop"
         )));
-    }
-    print(&format!("provider-soup is running at {}\n", url(port)))?;
+    };
+    remove_older_records(home);
+    let wanted = web.wanted();
+    let web = wanted
+        .map(|port| server::listen(port).map_err(|e| failed(server::port_problem(port, &e))))
+        .transpose()?;
+    let address = web.as_ref().and_then(|web| web.local_addr().ok());
+    let url = address.map(|address| format!("http://{address}/v1"));
+    let socket = Socket::bind(&state.socket).await.map_err(|e| {
+        let socket = state.socket.display();
+        failed(format!("Could not open the socket {socket}: {e}"))
+    })?;
+    print(&format!("{}\n", running_at(url.as_deref())))?;
     if !background {
         say("Press Ctrl-C to stop.");
     }
@@ -1416,26 +1528,59 @@ async fn serve(home: &Home, port: u16, background: bool) -> Outcome {
             std::process::exit(1);
         });
     };
-    let result = server::serve(listener, app, shutdown).await;
+    let on = Listening {
+        socket: Some(socket),
+        web,
+    };
+    let result = server::serve(on, app, shutdown).await;
     drop(lock);
     result.map_err(|e| failed(format!("The server stopped: {e}")))
 }
 
-fn already_running(state: &State, port: Option<u16>) -> Outcome {
-    match port {
-        Some(port) if port != state.port && port != 0 => Err(failed(format!(
-            "provider-soup is already running at {}. Stop it first to change the port.",
-            url(state.port)
+async fn use_running(server: &Server, web: Web) -> Outcome {
+    let already = |url: Option<&str>| {
+        let place = url.map_or_else(|| ".".into(), |url| format!(" at {url}"));
+        format!("provider-soup is already running{place}")
+    };
+    let Some(port) = web.wanted() else {
+        return print(&format!("{}\n", already(server.url.as_deref())));
+    };
+    let answer = server
+        .change_web(Method::PUT, Some(json!({"port": port})))
+        .await?;
+    let url = answer["url"].as_str().unwrap_or_default();
+    if answer["opened"] == true {
+        return print(&format!("{}\n", running_at(Some(url))));
+    }
+    match web.port {
+        Some(port) if port != 0 && !url.ends_with(&format!(":{port}/v1")) => Err(failed(format!(
+            "{}. To use another port, first run: provider-soup close",
+            already(Some(url))
         ))),
-        _ => print(&format!(
-            "provider-soup is already running at {}\n",
-            url(state.port)
-        )),
+        _ => print(&format!("{}\n", already(Some(url)))),
     }
 }
 
-async fn start(home: &Home, port: Option<u16>) -> Outcome {
-    home.registry()?;
+async fn settled(home: &Home) -> Outcome<Vec<Server>> {
+    let deadline = Instant::now() + STOP_TIMEOUT;
+    loop {
+        let servers = servers(home).await;
+        let Some(silent) = servers.iter().find(|server| !server.answers) else {
+            return Ok(servers);
+        };
+        if Instant::now() > deadline {
+            return Err(failed(format!(
+                "Process {} runs provider-soup but does not answer. Try again, or see {}",
+                silent.pid,
+                home.log_path().display()
+            )));
+        }
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+async fn start(home: &Home, mut web: Web) -> Outcome {
+    home.app()?.settings()?;
     home.create()?;
     let lock_path = home.dir.join(START_LOCK);
     let fail_lock =
@@ -1448,16 +1593,27 @@ async fn start(home: &Home, port: Option<u16>) -> Outcome {
         .open(&lock_path)
         .map_err(fail_lock)?;
     one_at_a_time.lock().map_err(fail_lock)?;
-    match running(home).await {
-        Some((state, true)) => return already_running(&state, port),
-        Some((state, false)) => {
+    let (older, current): (Vec<_>, Vec<_>) =
+        settled(home).await?.into_iter().partition(Server::is_older);
+    if let Some(current) = current.first() {
+        return use_running(current, web).await;
+    }
+    if let Some(Reach::Port(port)) = older.first().map(|older| &older.reach) {
+        say("Replacing the older version of provider-soup that is running.");
+        web = Web {
+            port: web.port.or(Some(*port)),
+            no_web: false,
+        };
+        for older in &older {
+            ask_to_stop(older.pid)?;
+        }
+        let still = still_running(&older).await;
+        if let Some(older) = still.first() {
             return Err(failed(format!(
-                "A server is recorded at {} but does not answer. Try again, or see {}",
-                url(state.port),
-                home.log_path().display()
+                "Process {} is still stopping. Try again.",
+                older.pid
             )));
         }
-        None => {}
     }
     let log_path = home.log_path();
     let fail_log =
@@ -1474,7 +1630,10 @@ async fn start(home: &Home, port: Option<u16>) -> Outcome {
     let mut child = std::process::Command::new(program)
         .arg("serve")
         .arg("--background")
-        .args(["--port", &port.unwrap_or(DEFAULT_PORT).to_string()])
+        .args(match web.wanted() {
+            Some(port) => vec!["--port".to_owned(), port.to_string()],
+            None => vec!["--no-web".to_owned()],
+        })
         .env("PROVIDER_SOUP_HOME", &home.dir)
         .current_dir(&home.dir)
         .stdin(Stdio::null())
@@ -1483,16 +1642,21 @@ async fn start(home: &Home, port: Option<u16>) -> Outcome {
         .process_group(0)
         .spawn()
         .map_err(|e| failed(format!("Could not start: {e}")))?;
-    let Some(state) = wait_until_ready(home, &mut child).await? else {
-        return Err(failed(last_words(&log_path, from)));
+    let Some(server) = wait_until_ready(home, &mut child).await? else {
+        let why = last_words(&log_path, from);
+        let mut servers = settled(home).await?.into_iter();
+        return match servers.find(|server| !server.is_older()) {
+            Some(server) => use_running(&server, web).await,
+            None => Err(failed(why)),
+        };
     };
     print(&format!(
-        "provider-soup is running at {}\nStop it with: provider-soup stop\n",
-        url(state.port)
+        "{}\nStop it with: provider-soup stop\n",
+        running_at(server.url.as_deref())
     ))
 }
 
-async fn wait_until_ready(home: &Home, child: &mut Child) -> Outcome<Option<State>> {
+async fn wait_until_ready(home: &Home, child: &mut Child) -> Outcome<Option<Server>> {
     let deadline = Instant::now() + START_TIMEOUT;
     while Instant::now() < deadline {
         let exited = child
@@ -1502,13 +1666,10 @@ async fn wait_until_ready(home: &Home, child: &mut Child) -> Outcome<Option<Stat
         if exited {
             return Ok(None);
         }
-        let ours = recorded(home)
-            .into_iter()
-            .find(|state| state.pid == child.id());
-        if let Some(state) = ours
-            && confirmed(&state).await
-        {
-            return Ok(Some(state));
+        let mut servers = servers(home).await.into_iter();
+        let ours = servers.find(|server| server.pid == child.id() && server.answers);
+        if ours.is_some() {
+            return Ok(ours);
         }
         tokio::time::sleep(POLL).await;
     }
@@ -1536,44 +1697,64 @@ fn last_words(log: &Path, from: u64) -> String {
 }
 
 async fn stop(home: &Home) -> Outcome {
-    let states = recorded(home);
-    if states.is_empty() {
+    let (confirmed, silent): (Vec<_>, Vec<_>) = servers(home)
+        .await
+        .into_iter()
+        .partition(|server| server.answers);
+    if confirmed.is_empty() && silent.is_empty() {
         return print("provider-soup is not running.\n");
     }
-    let mut stopped = Vec::new();
-    let mut problems = Vec::new();
-    for state in &states {
-        if !confirmed(state).await {
-            problems.push(format!(
-                "Nothing at {} confirmed that it is process {}, so that process was left alone.",
-                url(state.port),
-                state.pid
-            ));
-            continue;
-        }
-        ask_to_stop(state.pid)?;
-        stopped.push(state);
+    for server in &confirmed {
+        ask_to_stop(server.pid)?;
     }
-    let deadline = Instant::now() + STOP_TIMEOUT;
-    for state in stopped {
-        let mut still = true;
-        while still && Instant::now() < deadline {
-            tokio::time::sleep(POLL).await;
-            still = recorded_at(home, state.port).is_some_and(|now| now.pid == state.pid);
-        }
-        if still {
-            problems.push(format!("Process {} is still stopping.", state.pid));
-        } else if states.len() == 1 {
-            print("provider-soup is stopped.\n")?;
-        } else {
-            print(&format!("Stopped the one at {}\n", url(state.port)))?;
-        }
+    let still = still_running(&confirmed).await;
+    if still.len() < confirmed.len() {
+        print("provider-soup is stopped.\n")?;
     }
+    let left_alone = silent.iter().map(|server| {
+        format!(
+            "Nothing confirmed that process {} is provider-soup, so it was left alone.",
+            server.pid
+        )
+    });
+    let stopping = still
+        .iter()
+        .map(|server| format!("Process {} is still stopping.", server.pid));
+    let problems: Vec<String> = left_alone.chain(stopping).collect();
     if problems.is_empty() {
         Ok(())
     } else {
         Err(failed(problems.join("\n")))
     }
+}
+
+async fn still_running(servers: &[Server]) -> Vec<&Server> {
+    let deadline = Instant::now() + STOP_TIMEOUT;
+    loop {
+        let still: Vec<_> = servers.iter().filter(|s| s.is_recorded()).collect();
+        if still.is_empty() || Instant::now() > deadline {
+            return still;
+        }
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+async fn close(home: &Home) -> Outcome {
+    let servers = servers(home).await;
+    let Some(server) = servers.iter().find(|server| server.answers) else {
+        return print("provider-soup is not running.\n");
+    };
+    if server.is_older() {
+        return Err(failed(
+            "An older version is running, which needs its web address. Replace it with: provider-soup start",
+        ));
+    }
+    let answer = server.change_web(Method::DELETE, None).await?;
+    print(if answer["closed"] == true {
+        "The web address is closed. provider-soup keeps running.\n"
+    } else {
+        "No web address is open.\n"
+    })
 }
 
 fn ask_to_stop(pid: u32) -> Outcome {
@@ -1592,15 +1773,10 @@ fn ask_to_stop(pid: u32) -> Outcome {
 async fn status(home: &Home, json: bool) -> Outcome {
     let app = home.app()?;
     let credentials = &app.credentials;
-    let mut servers = servers(home).await;
-    servers.sort_by_key(|(_, confirmed)| !confirmed);
-    let answering = servers
-        .iter()
-        .find(|(_, confirmed)| *confirmed)
-        .map(|(state, _)| state.port);
-    let port = answering.unwrap_or(DEFAULT_PORT);
+    let servers = servers(home).await;
+    let answering = servers.iter().find(|server| server.answers);
     let from_server = match answering {
-        Some(port) => Report::from_server(port).await,
+        Some(server) => Report::from_server(server).await,
         None => None,
     };
     let report = match from_server {
@@ -1629,24 +1805,40 @@ async fn status(home: &Home, json: bool) -> Outcome {
             .into_iter()
             .chain(home.file_problems(&app.registry))
             .collect();
+        let socket = match answering.map(|server| &server.reach) {
+            Some(Reach::Socket(path)) => path.clone(),
+            _ => home.socket()?,
+        };
         return print_json(&json!({
             "running": answering.is_some(),
-            "url": url(port),
+            "outdated": answering.is_some_and(Server::is_older),
+            "socket": socket,
+            "url": answering.and_then(|server| server.url.as_deref()),
             "version": env!("CARGO_PKG_VERSION"),
             "providers": providers,
             "problems": problems,
         }));
     }
     let mut text = String::new();
-    for (state, confirmed) in &servers {
-        text.push_str(&if *confirmed {
-            format!("{} at {}\n", out("32", "Running"), url(state.port))
-        } else {
-            format!(
-                "Recorded at {} but not answering. See {}\n",
-                url(state.port),
+    for server in &servers {
+        let running = out("32", "Running");
+        text.push_str(&match (&server.reach, &server.url) {
+            _ if !server.answers => format!(
+                "Process {} is recorded but not answering. See {}\n",
+                server.pid,
                 home.log_path().display()
-            )
+            ),
+            (Reach::Port(_), url) => format!(
+                "{running} at {}\nThis is an older version. Replace it with: provider-soup start\n",
+                url.as_deref().unwrap_or_default()
+            ),
+            (Reach::Socket(socket), Some(url)) => {
+                format!("{running} at {url}\nSocket: {}\n", socket.display())
+            }
+            (Reach::Socket(socket), None) => format!(
+                "{running} without a web address. Open one with: provider-soup start\nSocket: {}\n",
+                socket.display()
+            ),
         });
     }
     if servers.is_empty() {

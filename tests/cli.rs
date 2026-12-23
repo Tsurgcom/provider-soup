@@ -2,13 +2,15 @@ use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const KEY: &str = "sk-right-0123456789";
+const UNUSED_PORT: u16 = 1;
 const NO_PRICES: &str = "http://127.0.0.1:1/api.json";
 
 struct Home {
@@ -82,6 +84,20 @@ list_path = "/models"
         let output = self.run(&["status", "--json"]);
         assert_eq!(code(&output), 0, "{}", all(&output));
         serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    fn pid(&self, socket: &Path) -> String {
+        let mut stream = UnixStream::connect(socket).unwrap();
+        write!(
+            stream,
+            "GET /health HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut text = String::new();
+        stream.read_to_string(&mut text).unwrap();
+        let body = text.split("\r\n\r\n").nth(1).unwrap();
+        let health: Value = serde_json::from_str(body).unwrap();
+        health["pid"].to_string()
     }
 
     fn connected(&self, id: &str) -> bool {
@@ -246,12 +262,7 @@ fn a_refused_key_is_not_saved_or_shown() {
 #[test]
 fn a_key_that_cannot_be_checked_is_saved() {
     let home = Home::new();
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    home.provider("acme", port, BEARER, "");
+    home.provider("acme", UNUSED_PORT, BEARER, "");
     let output = home.feed(&["connect", "acme"], KEY);
     assert_eq!(code(&output), 0, "{}", all(&output));
     assert!(all(&output).contains("saved but not checked"));
@@ -330,8 +341,9 @@ fn a_key_in_the_environment_counts_until_it_is_unset() {
 fn starts_once_and_stops() {
     let home = Home::new();
     assert_eq!(home.status()["running"], false);
-    assert_eq!(home.status()["url"], "http://127.0.0.1:8790/v1");
+    assert_eq!(home.status()["url"], Value::Null);
     assert_eq!(code(&home.run(&["stop"])), 0);
+    assert_eq!(code(&home.run(&["close"])), 0);
 
     let output = home.run(&["start", "--port", "0"]);
     assert_eq!(code(&output), 0, "{}", all(&output));
@@ -381,9 +393,12 @@ fn a_running_server_uses_new_keys_and_says_when_it_must_restart() {
 fn starting_many_times_at_once_runs_one() {
     let home = Home::new();
     let port = free_port().to_string();
-    let children: Vec<Child> = (0..4)
-        .map(|_| {
-            home.command(&["start", "--port", &port])
+    let children: Vec<Child> = (0..6)
+        .map(|number| {
+            let web = ["start", "--port", &port];
+            let no_web = ["start", "--no-web"];
+            let args: &[&str] = if number % 2 == 0 { &web } else { &no_web };
+            home.command(args)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
@@ -394,8 +409,189 @@ fn starting_many_times_at_once_runs_one() {
         let output = child.wait_with_output().unwrap();
         assert_eq!(code(&output), 0, "{}", all(&output));
     }
-    assert_eq!(home.status()["running"], true);
+    let status = home.status();
+    assert_eq!(status["running"], true);
+    assert_eq!(status["url"], format!("http://127.0.0.1:{port}/v1"));
+    let log = std::fs::read_to_string(home.path.join("server.log")).unwrap();
+    assert_eq!(log.matches("is running").count(), 1, "{log}");
     assert_eq!(code(&home.run(&["stop"])), 0);
+    assert_eq!(home.status()["running"], false);
+}
+
+#[test]
+fn serve_and_start_at_once_end_up_as_one() {
+    for _ in 0..5 {
+        let home = Home::new();
+        let port = free_port().to_string();
+        let mut serve = home
+            .command(&["serve", "--no-web"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let output = home.run(&["start", "--port", &port]);
+        assert_eq!(code(&output), 0, "{}", all(&output));
+        let status = home.status();
+        assert_eq!(status["running"], true);
+        assert_eq!(status["url"], format!("http://127.0.0.1:{port}/v1"));
+        assert_eq!(code(&home.run(&["stop"])), 0);
+        serve.wait().unwrap();
+        assert_eq!(home.status()["running"], false);
+    }
+}
+
+#[test]
+fn one_server_opens_and_closes_its_web_address() {
+    let home = Home::new();
+    let output = home.run(&["start", "--no-web"]);
+    assert_eq!(code(&output), 0, "{}", all(&output));
+    assert!(all(&output).contains("without a web address"));
+    let status = home.status();
+    let socket = home.path.join("run/provider-soup.sock");
+    assert_eq!(
+        (&status["running"], &status["url"], &status["outdated"]),
+        (&Value::Bool(true), &Value::Null, &Value::Bool(false))
+    );
+    assert_eq!(status["socket"], socket.to_str().unwrap());
+    let pid = home.pid(&socket);
+    let again = home.run(&["start", "--no-web"]);
+    assert_eq!(code(&again), 0);
+    assert!(all(&again).contains("already running"));
+
+    let port = free_port().to_string();
+    let output = home.run(&["start", "--port", &port]);
+    assert_eq!(code(&output), 0, "{}", all(&output));
+    let url = format!("http://127.0.0.1:{port}/v1");
+    assert!(all(&output).contains(&url));
+    assert_eq!(home.status()["url"], url);
+    assert_eq!(home.pid(&socket), pid);
+    let kept = home.run(&["start", "--no-web"]);
+    assert!(all(&kept).contains(&url), "{}", all(&kept));
+    let other = home.run(&["start", "--port", "1"]);
+    assert_eq!(code(&other), 1);
+    assert!(all(&other).contains("provider-soup close"));
+
+    let output = home.run(&["close"]);
+    assert_eq!(code(&output), 0, "{}", all(&output));
+    assert_eq!(home.status()["url"], Value::Null);
+    assert_eq!(home.pid(&socket), pid);
+    assert!(all(&home.run(&["close"])).contains("No web address"));
+    let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port().to_string();
+    let output = home.run(&["start", "--port", &port]);
+    assert_eq!(code(&output), 1);
+    assert!(all(&output).contains("already in use"), "{}", all(&output));
+    assert_eq!(home.pid(&socket), pid);
+}
+
+#[test]
+fn a_server_that_died_is_replaced() {
+    let home = Home::new();
+    assert_eq!(code(&home.run(&["start", "--no-web"])), 0);
+    let socket = home.path.join("run/provider-soup.sock");
+    let pid = home.pid(&socket);
+    let killed = Command::new("kill").args(["-9", &pid]).status().unwrap();
+    assert!(killed.success());
+    wait_for(|| home.status()["running"] == false);
+    assert!(socket.exists());
+    let output = home.run(&["start", "--no-web"]);
+    assert_eq!(code(&output), 0, "{}", all(&output));
+    assert_ne!(home.pid(&socket), pid);
+    assert_eq!(code(&home.run(&["stop"])), 0);
+    assert!(!socket.exists());
+
+    std::fs::write(&socket, "mine").unwrap();
+    let output = home.run(&["start", "--no-web"]);
+    assert_eq!(code(&output), 1);
+    assert!(all(&output).contains("not a socket"), "{}", all(&output));
+}
+
+#[test]
+fn a_long_folder_name_works() {
+    let home = Home::new();
+    let folder = home.path.join("a".repeat(120));
+    let run = |args: &[&str]| {
+        let mut command = home.command(args);
+        command.env("PROVIDER_SOUP_HOME", &folder).output().unwrap()
+    };
+    let output = run(&["start", "--no-web"]);
+    assert_eq!(code(&output), 0, "{}", all(&output));
+    let status: Value = serde_json::from_slice(&run(&["status", "--json"]).stdout).unwrap();
+    assert_eq!(status["running"], true);
+    let socket = PathBuf::from(status["socket"].as_str().unwrap());
+    assert!(socket.starts_with("/tmp") && socket.exists());
+    assert_eq!(code(&run(&["stop"])), 0);
+    assert!(!socket.exists());
+}
+
+const OLDER: &str = r#"
+import fcntl, http.server, json, os, signal, sys
+folder, port = sys.argv[1], int(sys.argv[2])
+record = open(f"{folder}/server-{port}.json", "w")
+fcntl.flock(record, fcntl.LOCK_EX)
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps({"name": "provider-soup", "version": "0.1.0", "pid": os.getpid(), "data": []}).encode()
+        self.send_response(200)
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args):
+        pass
+server = http.server.HTTPServer(("127.0.0.1", port), Handler)
+signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+json.dump({"pid": os.getpid(), "port": port, "background": True}, record)
+record.flush()
+server.serve_forever()
+"#;
+
+#[test]
+fn an_older_version_is_named_and_replaced() {
+    let home = Home::new();
+    let provider = Provider::start(true, 401);
+    home.provider("acme", provider.port, BEARER, "");
+    assert_eq!(code(&home.feed(&["connect", "acme"], KEY)), 0);
+    let keys = std::fs::read(home.path.join("credentials.toml")).unwrap();
+    let port = free_port().to_string();
+    let older = || {
+        let child = Command::new("python3")
+            .args(["-I", "-c", OLDER, home.path.to_str().unwrap(), &port])
+            .spawn()
+            .unwrap();
+        wait_for(|| home.status()["running"] == true);
+        child
+    };
+    let mut child = older();
+    let status = home.status();
+    let url = format!("http://127.0.0.1:{port}/v1");
+    assert_eq!(
+        (&status["outdated"], &status["url"]),
+        (&Value::Bool(true), &Value::String(url.clone()))
+    );
+    assert!(all(&home.run(&["status"])).contains("older version"));
+    for args in [&["serve", "--no-web"] as &[&str], &["close"]] {
+        let output = home.run(args);
+        assert_eq!(code(&output), 1);
+        assert!(all(&output).contains("older version"), "{}", all(&output));
+    }
+    assert!(child.try_wait().unwrap().is_none());
+
+    let output = home.run(&["start", "--no-web"]);
+    assert_eq!(code(&output), 0, "{}", all(&output));
+    assert!(all(&output).contains("Replacing the older version"));
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    let status = home.status();
+    assert_eq!(status["outdated"], false);
+    assert_eq!(status["url"], url, "other programs still use this address");
+    assert!(home.connected("acme"));
+    let after = std::fs::read(home.path.join("credentials.toml")).unwrap();
+    assert_eq!(after, keys);
+    assert!(!home.path.join(format!("server-{port}.json")).exists());
+
+    assert_eq!(code(&home.run(&["stop"])), 0);
+    let mut child = older();
+    assert_eq!(code(&home.run(&["stop"])), 0);
+    assert_eq!(child.wait().unwrap().code(), Some(0));
     assert_eq!(home.status()["running"], false);
 }
 
@@ -464,23 +660,13 @@ fn finds_and_stops_servers_started_with_serve() {
         "{line}"
     );
     wait_for(|| home.status()["running"] == true);
-    let second = free_port().to_string();
-    let mut also = home
-        .command(&["serve", "--port", &second])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let both = |text: String| [&port, &second].iter().all(|port| text.contains(*port));
-    wait_for(|| {
-        let text = all(&home.run(&["status"]));
-        text.matches("Running at").count() == 2 && both(text)
-    });
+    let second = home.run(&["serve", "--port", &free_port().to_string()]);
+    assert_eq!(code(&second), 1);
+    let place = format!("already running at http://127.0.0.1:{port}/v1");
+    assert!(all(&second).contains(&place), "{}", all(&second));
     let output = home.run(&["stop"]);
     assert_eq!(code(&output), 0, "{}", all(&output));
-    assert!(both(all(&output)));
     assert_eq!(serve.wait().unwrap().code(), Some(0));
-    assert_eq!(also.wait().unwrap().code(), Some(0));
     assert_eq!(home.status()["running"], false);
 }
 
@@ -892,11 +1078,15 @@ fn wait_for(ready: impl Fn() -> bool) {
 }
 
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let start = std::process::id() as usize * 50;
+    let mut ports = std::iter::repeat_with(|| {
+        let next = start + NEXT.fetch_add(1, Ordering::Relaxed);
+        20_000 + (next % 10_000) as u16
+    });
+    ports
+        .find(|port| TcpListener::bind(("127.0.0.1", *port)).is_ok())
         .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 
 fn get(address: &str, path: &str) -> String {
