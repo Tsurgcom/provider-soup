@@ -13,3 +13,4 @@ key_url = "https://build.nvidia.com/explore/discover"
 
 [models]
 list_path = "/models"
+models_dev = "nvidia"

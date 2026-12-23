@@ -13,3 +13,4 @@ key_url = "https://www.morphllm.com/dashboard/api-keys"
 
 [models]
 list_path = "/models"
+models_dev = "morph"

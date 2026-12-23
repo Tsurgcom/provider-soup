@@ -12,3 +12,4 @@ key_url = "https://cloud.cerebras.ai"
 
 [models]
 list_path = "/models"
+models_dev = "cerebras"

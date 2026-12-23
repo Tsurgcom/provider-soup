@@ -7,6 +7,7 @@ use crate::error::Error;
 use crate::format::{Codec, Sse, StreamReader, StreamWriter};
 use crate::ir::{Event, Request, Usage};
 use crate::models::{self, Model};
+use crate::prices::{self, CATALOG_URL, Prices};
 use crate::registry::Registry;
 use crate::router::{self, Settings, Target};
 use crate::upstream::{self, RawObject, SseDecoder};
@@ -79,6 +80,8 @@ const OTHER_CAUSES: [&str; 22] = [
     "safety",
 ];
 
+type UsageByModel = BTreeMap<String, BTreeMap<String, Usage>>;
+
 /// Everything a request needs. Copies share the same state.
 #[derive(Clone)]
 pub struct App {
@@ -90,7 +93,12 @@ pub struct App {
     pub client: reqwest::Client,
     /// Sizes and waiting times.
     pub limits: Limits,
+    /// Where prices are fetched from once a day: models.dev, or what the environment variable
+    /// `PROVIDER_SOUP_PRICES_URL` says.
+    pub catalog_url: String,
     pub(crate) lists: Arc<models::Lists>,
+    pub(crate) prices: Arc<Prices>,
+    usage: Arc<Mutex<UsageByModel>>,
     direct: reqwest::Client,
     settings: Arc<Mutex<Settings>>,
     codecs: Arc<HashMap<Format, Arc<dyn Codec>>>,
@@ -120,6 +128,8 @@ pub struct Limits {
     pub list: Duration,
     /// How long the web page waits for lists of models before it shows what is known.
     pub page: Duration,
+    /// How often a running server checks whether its prices are a day old.
+    pub price_check: Duration,
     /// How long running answers may continue after shutdown begins.
     pub shutdown: Duration,
 }
@@ -136,6 +146,7 @@ impl Default for Limits {
             longest_retry_wait: Duration::from_secs(10),
             list: Duration::from_secs(5),
             page: Duration::from_secs(1),
+            price_check: Duration::from_secs(60),
             shutdown: Duration::from_secs(10),
         }
     }
@@ -181,7 +192,11 @@ impl App {
             client: built(client()),
             direct: built(client().no_proxy()),
             limits: Limits::default(),
+            catalog_url: std::env::var("PROVIDER_SOUP_PRICES_URL")
+                .unwrap_or_else(|_| CATALOG_URL.into()),
             lists: Arc::default(),
+            prices: Arc::default(),
+            usage: Arc::default(),
             settings: Arc::default(),
             codecs: Arc::new(codecs.into_iter().map(|c| (c.format(), c)).collect()),
             stats: Arc::default(),
@@ -252,11 +267,27 @@ impl App {
         });
     }
 
-    fn count_usage(&self, provider: &str, usage: &Usage) {
-        self.count(provider, |stats| {
+    /// The tokens counted so far, by provider ID and then by the provider's own model ID.
+    pub fn usage(&self) -> BTreeMap<String, BTreeMap<String, Usage>> {
+        self.usage
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn count_usage(&self, target: &Target, usage: &Usage) {
+        self.count(&target.provider, |stats| {
             stats.input_tokens += usage.input;
             stats.output_tokens += usage.output;
         });
+        let mut all = self.usage.lock().unwrap_or_else(PoisonError::into_inner);
+        let models = all.entry(target.provider.clone()).or_default();
+        let total = models.entry(target.model.clone()).or_default();
+        total.input += usage.input;
+        total.cache_read += usage.cache_read;
+        total.cache_write += usage.cache_write;
+        total.output += usage.output;
+        total.reasoning += usage.reasoning;
     }
 
     fn refuse_stream_options(&self) -> MutexGuard<'_, HashSet<String>> {
@@ -297,6 +328,7 @@ pub async fn serve(
     let mut server = pin!(server.into_future());
     tokio::select! {
         result = &mut server => return result,
+        () = prices::keep_fresh(app.clone()) => {}
         () = shutdown => {}
     }
     let _ = stop.send(());
@@ -405,7 +437,12 @@ fn describe(model: &Model) -> Value {
         "owned_by": model.provider,
         "display_name": model.name,
     });
-    with_limits(item, model, ["context_window", "max_output_tokens"])
+    let mut item = with_limits(item, model, ["context_window", "max_output_tokens"]);
+    if let (Some(price), Some(source)) = (model.price, model.price_source) {
+        item["pricing"] = json!(price);
+        item["pricing"]["source"] = json!(source);
+    }
+    item
 }
 
 async fn list_gemini_models(State(app): State<App>) -> Json<Value> {
@@ -1077,7 +1114,7 @@ impl Exchange<'_> {
             (false, false) => {
                 let (body, events) = self.whole(response).await?;
                 if let Some(usage) = usage_of(&events) {
-                    app.count_usage(&self.target.provider, usage);
+                    app.count_usage(self.target, usage);
                 }
                 let body = if self.same {
                     body
@@ -1459,7 +1496,7 @@ impl Relay {
                 if let Event::Finish { usage, .. } = &event {
                     self.finished = true;
                     if let Some(usage) = usage {
-                        self.app.count_usage(&self.target.provider, usage);
+                        self.app.count_usage(&self.target, usage);
                     }
                 }
                 if let Some(collected) = &mut self.collected {

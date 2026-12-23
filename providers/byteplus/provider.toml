@@ -12,6 +12,7 @@ key_url = "https://ai.byteplus.com/ark/region:ap-southeast-1/apiKey"
 
 [models]
 list_path = "/models"
+models_dev = "byteplus"
 
 [[models.known]]
 id = "dola-seed-2-1-turbo-260628"

@@ -11,3 +11,4 @@ key_url = "https://cloud.evroc.com/"
 
 [models]
 list_path = "/models"
+models_dev = "evroc"

@@ -13,6 +13,7 @@ key_url = "https://console.perplexity.ai/project/keys"
 
 [models]
 list_path = "/models"
+models_dev = "perplexity-agent"
 
 [request]
 drop = [

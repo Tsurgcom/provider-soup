@@ -12,3 +12,4 @@ key_url = "https://console.scaleway.com"
 
 [models]
 list_path = "/models"
+models_dev = "scaleway"

@@ -14,3 +14,4 @@ key_url = "https://console.mistral.ai"
 
 [models]
 list_path = "/v1/models"
+models_dev = "mistral"

@@ -11,3 +11,4 @@ env = ["VULTR_INFERENCE_API_KEY"]
 
 [models]
 list_path = "/models"
+models_dev = "vultr"

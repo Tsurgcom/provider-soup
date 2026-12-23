@@ -12,3 +12,18 @@ key_url = "https://dashboard.fastrouter.ai/"
 
 [models]
 list_path = "/models"
+models_dev = "fastrouter"
+
+[models.prices]
+per_tokens = 1
+input = "/pricing/prompt"
+output = "/pricing/completion"
+cache_read = "/pricing/input_cache_read"
+cache_write = "/pricing/input_cache_write"
+long_context = [
+    "/pricing/prompt_more_than_100k_input",
+    "/pricing/prompt_more_than_128k_input",
+    "/pricing/prompt_more_than_200k_input",
+    "/pricing/prompt_more_than_272k_input",
+    "/pricing/prompt_more_than_512k_input",
+]

@@ -13,3 +13,4 @@ key_url = "https://huggingface.co/settings/tokens"
 
 [models]
 list_path = "/models"
+models_dev = "huggingface"

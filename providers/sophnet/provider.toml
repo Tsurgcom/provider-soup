@@ -11,3 +11,8 @@ type = "api_key"
 
 [models]
 list_path = "/models"
+
+[models.prices]
+per_tokens = 1
+input = "/pricing/prompt"
+output = "/pricing/completion"

@@ -13,6 +13,7 @@ key_url = "https://ark.volcengine.com/region:cn-beijing/apiKey"
 
 [models]
 list_path = "/models"
+models_dev = "volcengine"
 
 [[models.known]]
 id = "doubao-seed-2-2-turbo-261215"

@@ -21,3 +21,4 @@ prompt = "Microsoft Foundry resource name"
 
 [models]
 known = [{ id = "claude-sonnet-4-6" }]
+models_dev = "azure"

@@ -12,3 +12,9 @@ key_url = "https://www.redpill.ai/keys"
 
 [models]
 list_path = "/models"
+
+[models.prices]
+per_tokens = 1
+input = "/pricing/prompt"
+output = "/pricing/completion"
+cache_read = "/pricing/input_cache_read"

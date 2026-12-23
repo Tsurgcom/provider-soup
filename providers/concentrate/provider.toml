@@ -12,3 +12,4 @@ key_url = "https://concentrate.ai/api-keys"
 
 [models]
 list_path = "/models"
+models_dev = "concentrate"

@@ -15,6 +15,7 @@ prompt = "Workspace ID"
 
 [models]
 list_path = "/models"
+models_dev = "alibaba-cn"
 
 [[models.known]]
 id = "qwen4-max"

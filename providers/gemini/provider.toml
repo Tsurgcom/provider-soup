@@ -15,3 +15,4 @@ key_url = "https://aistudio.google.com/apikey"
 
 [models]
 list_path = "/models?pageSize=1000"
+models_dev = "google"

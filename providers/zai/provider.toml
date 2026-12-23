@@ -13,6 +13,7 @@ key_url = "https://z.ai/manage-apikey/apikey-list"
 
 [models]
 list_path = "/models"
+models_dev = "zai"
 
 [[models.known]]
 id = "glm-5.4"

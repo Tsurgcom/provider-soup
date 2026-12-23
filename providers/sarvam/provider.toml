@@ -15,3 +15,4 @@ key_url = "https://indus.sarvam.ai/key-management"
 
 [models]
 list_path = "/models"
+models_dev = "sarvam"

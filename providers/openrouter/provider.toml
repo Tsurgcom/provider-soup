@@ -13,3 +13,15 @@ key_url = "https://openrouter.ai/settings/keys"
 
 [models]
 list_path = "/models"
+models_dev = "openrouter"
+
+[models.prices]
+per_tokens = 1
+input = "/pricing/prompt"
+output = "/pricing/completion"
+cache_read = "/pricing/input_cache_read"
+cache_write = "/pricing/input_cache_write"
+long_context = [
+    "/pricing/overrides/0/min_prompt_tokens",
+    "/pricing/overrides/1/min_prompt_tokens",
+]

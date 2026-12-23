@@ -15,6 +15,7 @@ key_url = "https://dashboard.cohere.com/api-keys"
 [models]
 list_path = "/v1/models?endpoint=chat"
 known = [{ id = "command-a-plus-05-2026" }]
+models_dev = "cohere"
 
 [request]
 drop = [

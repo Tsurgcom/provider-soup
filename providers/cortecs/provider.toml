@@ -12,3 +12,4 @@ key_url = "https://cortecs.ai/console/credentials"
 
 [models]
 list_path = "/models"
+models_dev = "cortecs"

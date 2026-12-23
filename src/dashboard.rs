@@ -1,8 +1,11 @@
 //! The web page at `/`.
 
-use crate::cli::{DEFAULT_PORT, address_changed, by_kind, kind_title, natural};
-use crate::config::ProviderConfig;
+use crate::cli::{
+    DEFAULT_PORT, address_changed, by_kind, dollars, kind_title, natural, price_text,
+};
+use crate::config::{Price, ProviderConfig};
 use crate::models::{self, Model};
+use crate::prices::{self, Cost};
 use crate::router::settings_problem;
 use crate::server::{App, Stats};
 use std::collections::HashMap;
@@ -78,10 +81,12 @@ th, td { padding: .5rem 1rem .5rem 0; border-bottom: 1px solid var(--line); }
 td { vertical-align: top; }
 th:last-child, td:last-child { padding-right: 0; }
 .number { text-align: right; font-variant-numeric: tabular-nums; }
+td.number { white-space: nowrap; }
 .id { font-size: .875rem; overflow-wrap: anywhere; }
 td > .id, li > .id { color: var(--soft); }
 .failed { color: var(--bad); }
 .why { display: block; color: var(--bad); font-size: .875rem; overflow-wrap: anywhere; }
+.note { display: block; color: var(--soft); font-size: .875rem; }
 .filter { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-bottom: .5rem; }
 .filter input {
   flex: 1 1 16rem;
@@ -93,6 +98,26 @@ td > .id, li > .id { color: var(--soft); }
   background: var(--raised);
 }
 .filter output { color: var(--soft); }
+.filter label { display: none; }
+.filter select {
+  min-height: 2.5rem;
+  margin-left: .25rem;
+  padding: .25rem .5rem;
+  border: 1px solid var(--soft);
+  border-radius: 6px;
+  background: var(--raised);
+  color: inherit;
+  font: inherit;
+}
+.unit { margin: 0 0 .5rem; color: var(--soft); font-size: .875rem; }
+.sort { min-height: 2rem; padding: 0; border: 0; background: none; text-align: inherit; }
+.sort:hover, [aria-sort] .sort { color: var(--ink); }
+.number .sort::before, th:not(.number) .sort::after { content: "↕"; opacity: .6; }
+.number .sort::before { margin-right: .25rem; }
+th:not(.number) .sort::after { margin-left: .25rem; }
+[aria-sort] .sort::before, [aria-sort] .sort::after { opacity: 1 !important; }
+[aria-sort="ascending"].number .sort::before, [aria-sort="ascending"]:not(.number) .sort::after { content: "↑"; }
+[aria-sort="descending"].number .sort::before, [aria-sort="descending"]:not(.number) .sort::after { content: "↓"; }
 .model { padding: 0; border: 0; background: none; color: var(--ink); text-align: left; }
 .model:hover { color: var(--leek); }
 .model small { margin-left: .75rem; color: var(--leek); font: .875rem/1.5 system-ui, sans-serif; opacity: 0; }
@@ -108,7 +133,8 @@ details h3 { margin-top: .5rem; }
 @media (max-width: 40rem) {
   main { padding: 1.25rem 1rem 3rem; }
   .tabs { padding: 0; }
-  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  thead { display: none; }
+  .filter label { display: block; }
   tbody, tr, td { display: block; }
   tr { padding: .75rem 0; border-bottom: 1px solid var(--line); }
   td { padding: 0; border: 0; }
@@ -205,6 +231,34 @@ if (filter) {
     table.hidden = shown === 0;
     count.textContent = words.length ? `${shown} of ${rows.length}` : `${rows.length}`;
   };
+  const heads = [...table.querySelectorAll("th")];
+  const order = document.getElementById("order");
+  const values = (row, column) => parseFloat(row.cells[column].dataset.value);
+  const sort = (column, down) => {
+    const sorted = rows.map((row, index) => [row, column ? values(row, column) : index, index]);
+    sorted.sort(([, a, first], [, b, second]) => {
+      if (isNaN(a) || isNaN(b)) return isNaN(a) - isNaN(b) || first - second;
+      return (down ? b - a : a - b) || first - second;
+    });
+    table.tBodies[0].append(...sorted.map(([row]) => row));
+    heads.forEach((head, index) => {
+      if (index === column) head.setAttribute("aria-sort", down ? "descending" : "ascending");
+      else head.removeAttribute("aria-sort");
+    });
+    order.value = `${column}${down ? "-" : ""}`;
+  };
+  heads.forEach((head, column) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "sort";
+    button.append(...head.childNodes);
+    head.append(button);
+    const name = button.textContent;
+    order.append(new Option(name, column), new Option(`${name}, descending`, `${column}-`));
+    button.addEventListener("click", () => sort(column, head.getAttribute("aria-sort") === "ascending"));
+  });
+  order.addEventListener("change", () => sort(parseInt(order.value), order.value.endsWith("-")));
+  sort(0, false);
   filter.closest(".filter").hidden = false;
   filter.addEventListener("input", apply);
   filter.addEventListener("keydown", (event) => {
@@ -410,6 +464,7 @@ struct Connected<'a> {
     problem: Option<String>,
     models: u64,
     stats: Stats,
+    cost: Cost,
 }
 
 impl Connected<'_> {
@@ -420,6 +475,7 @@ impl Connected<'_> {
 
 fn connected<'a>(app: &'a App, models: &[Model]) -> Vec<Connected<'a>> {
     let mut stats = app.stats();
+    let mut costs = prices::costs(app);
     let mut failures = models::failures(app);
     let mut counts: HashMap<&str, u64> = HashMap::new();
     for model in models {
@@ -443,6 +499,7 @@ fn connected<'a>(app: &'a App, models: &[Model]) -> Vec<Connected<'a>> {
                 problem,
                 models: counts.get(id).copied().unwrap_or(0),
                 stats: stats.remove(id).unwrap_or_default(),
+                cost: costs.remove(id).unwrap_or_default(),
             })
         })
         .collect()
@@ -462,9 +519,18 @@ fn providers(connected: &[Connected]) -> String {
             .chain(last_error.map(|why| format!("Last error: {why}")))
             .map(|why| format!(r#"<span class="why">{}</span>"#, escape(&why)))
             .collect();
+        let unpriced = match provider.cost.unpriced_tokens {
+            0 => String::new(),
+            1 => r#"<span class="note">The cost leaves out 1 token with no known price.</span>"#
+                .into(),
+            tokens => format!(
+                r#"<span class="note">The cost leaves out {} tokens with no known price.</span>"#,
+                grouped(tokens)
+            ),
+        };
         let _ = write!(
             rows,
-            r#"<tr><td>{} <span class="id">{}</span>{}{why}</td><td data-label="State">{}</td>{}{}{}{}{}</tr>"#,
+            r#"<tr><td>{} <span class="id">{}</span>{}{why}{unpriced}</td><td data-label="State">{}</td>{}{}{}{}{}<td class="number" data-label="Estimated cost">{}</td></tr>"#,
             escape(&config.name),
             escape(id),
             custom_mark(provider.custom),
@@ -474,12 +540,23 @@ fn providers(connected: &[Connected]) -> String {
             number("Failed", stats.failures, stats.failures > 0),
             number("Input tokens", stats.input_tokens, false),
             number("Output tokens", stats.output_tokens, false),
+            cost_text(&provider.cost),
         );
     }
     format!(
         r#"<section aria-labelledby="providers-title"><h2 id="providers-title">Providers</h2>
-<table id="providers"><thead><tr><th scope="col">Provider</th><th scope="col">State</th><th scope="col" class="number">Models</th><th scope="col" class="number">Requests</th><th scope="col" class="number">Failed</th><th scope="col" class="number">Input tokens</th><th scope="col" class="number">Output tokens</th></tr></thead><tbody>{rows}</tbody></table></section>"#
+<table id="providers"><thead><tr><th scope="col">Provider</th><th scope="col">State</th><th scope="col" class="number">Models</th><th scope="col" class="number">Requests</th><th scope="col" class="number">Failed</th><th scope="col" class="number">Input tokens</th><th scope="col" class="number">Output tokens</th><th scope="col" class="number">Estimated cost</th></tr></thead><tbody>{rows}</tbody></table></section>"#
     )
+}
+
+fn cost_text(cost: &Cost) -> String {
+    if cost.unpriced_tokens > 0 && cost.dollars == 0.0 {
+        "unknown".into()
+    } else if cost.unpriced_tokens > 0 || cost.starting_prices {
+        format!("at least {}", dollars(cost.dollars, 1))
+    } else {
+        dollars(cost.dollars, 1)
+    }
 }
 
 fn state(provider: &Connected) -> &'static str {
@@ -512,25 +589,41 @@ fn model_table(models: &[&Model]) -> String {
     if models.is_empty() {
         return String::new();
     }
-    let limit = |label: &str, value: Option<u64>| match value {
-        Some(value) => number(label, value, false),
+    let cell = |label: &str, value: Option<(f64, String)>| match value {
+        Some((value, text)) => {
+            format!(r#"<td class="number" data-label="{label}" data-value="{value}">{text}</td>"#)
+        }
         None => r#"<td class="number empty"></td>"#.into(),
+    };
+    let limit = |label: &str, value: Option<u64>| {
+        cell(label, value.map(|value| (value as f64, grouped(value))))
+    };
+    let price = |label: &str, model: &Model, which: fn(&Price) -> f64| {
+        let value = model.price.as_ref().map(which);
+        cell(label, value.map(|value| (value, price_text(model, which))))
+    };
+    let unit = if models.iter().any(|model| model.price.is_some()) {
+        r#"<p class="unit">Prices are in US dollars per million tokens.</p>"#
+    } else {
+        ""
     };
     let mut rows = String::new();
     for model in models {
         let id = escape(&model.id);
         let _ = write!(
             rows,
-            r#"<tr data-name="{}"><td><button class="model" type="button" aria-label="Copy {id}"><span class="id">{id}</span><small>Copy</small></button></td>{}{}</tr>"#,
+            r#"<tr data-name="{}"><td><button class="model" type="button" aria-label="Copy {id}"><span class="id">{id}</span><small>Copy</small></button></td>{}{}{}{}</tr>"#,
             escape(&model.name),
+            price("Input price", model, |price| price.input),
+            price("Output price", model, |price| price.output),
             limit("Context", model.context_window),
             limit("Max output", model.max_output_tokens),
         );
     }
     format!(
         r#"<section aria-labelledby="models-title"><h2 id="models-title">Models</h2>
-<div class="filter" hidden><input id="filter" type="search" placeholder="Filter" aria-label="Filter models" autocomplete="off" spellcheck="false"><output id="count" for="filter"></output></div>
-<table id="models"><thead><tr><th scope="col">Model</th><th scope="col" class="number">Context</th><th scope="col" class="number">Max output</th></tr></thead><tbody>{rows}</tbody></table></section>"#
+<div class="filter" hidden><input id="filter" type="search" placeholder="Filter" aria-label="Filter models" autocomplete="off" spellcheck="false"><output id="count" for="filter"></output><label>Sort by <select id="order"></select></label></div>
+{unit}<table id="models"><thead><tr><th scope="col">Model</th><th scope="col" class="number">Input price</th><th scope="col" class="number">Output price</th><th scope="col" class="number">Context</th><th scope="col" class="number">Max output</th></tr></thead><tbody>{rows}</tbody></table></section>"#
     )
 }
 

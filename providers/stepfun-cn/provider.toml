@@ -12,6 +12,7 @@ key_url = "https://platform.stepfun.com/interface-key"
 
 [models]
 list_path = "/models"
+models_dev = "stepfun"
 
 [request]
 rename = { max_completion_tokens = "max_tokens" }

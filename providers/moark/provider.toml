@@ -12,3 +12,4 @@ key_url = "https://moark.com/dashboard/tokens"
 
 [models]
 list_path = "/models"
+models_dev = "moark"

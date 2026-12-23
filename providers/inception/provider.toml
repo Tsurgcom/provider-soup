@@ -13,3 +13,10 @@ key_url = "https://platform.inceptionlabs.ai/dashboard/api-keys"
 
 [models]
 list_path = "/models"
+models_dev = "inception"
+
+[models.prices]
+per_tokens = 1
+input = "/pricing/prompt"
+output = "/pricing/completion"
+cache_read = "/pricing/input_cache_reads"

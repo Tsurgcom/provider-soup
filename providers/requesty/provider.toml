@@ -12,3 +12,12 @@ key_url = "https://app.requesty.ai/api-keys"
 
 [models]
 list_path = "/models"
+models_dev = "requesty"
+
+[models.prices]
+per_tokens = 1
+input = "/input_price"
+output = "/output_price"
+cache_read = "/cached_price"
+cache_write = "/caching_price"
+long_context = ["/pricing/1/prompt_tokens_threshold"]

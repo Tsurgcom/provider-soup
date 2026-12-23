@@ -11,3 +11,4 @@ type = "api_key"
 
 [models]
 list_path = "/models"
+models_dev = "scx-ai"

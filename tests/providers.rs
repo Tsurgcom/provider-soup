@@ -1,4 +1,4 @@
-use provider_soup::cli::{natural, search};
+use provider_soup::cli::{dollars, natural, search};
 use provider_soup::config::Auth;
 use provider_soup::registry::Registry;
 use std::path::PathBuf;
@@ -110,6 +110,24 @@ fn search_puts_the_best_match_first() {
     }
     assert!(search(&registry, "zzzz").is_empty());
     assert!(search(&registry, " - ").is_empty());
+}
+
+#[test]
+fn prices_are_readable_whatever_their_size() {
+    for (price, text) in [
+        (0.0001, "$0.0001"),
+        (0.075, "$0.075"),
+        (0.15000000000000002, "$0.15"),
+        (0.12345, "$0.12345"),
+        (2.5, "$2.50"),
+        (59.99999999999999, "$60.00"),
+        (600.0, "$600.00"),
+    ] {
+        assert_eq!(dollars(price, 6), text);
+    }
+    assert_eq!(dollars(0.0, 1), "$0.00");
+    assert_eq!(dollars(0.000_42, 1), "$0.0004");
+    assert_eq!(dollars(12.3456, 1), "$12.35");
 }
 
 #[test]

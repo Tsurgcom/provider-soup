@@ -1,4 +1,4 @@
-use provider_soup::config::ProviderConfig;
+use provider_soup::config::{Price, ProviderConfig};
 use provider_soup::credentials::Credentials;
 use provider_soup::dashboard::page;
 use provider_soup::models::Model;
@@ -58,8 +58,44 @@ fn model(id: &str) -> Model {
         id: id.into(),
         name: id.into(),
         context_window: Some(200_000),
-        max_output_tokens: None,
+        ..Model::default()
     }
+}
+
+#[tokio::test]
+async fn shows_what_models_cost() {
+    let folder = Folder::new("prices");
+    let priced = |id: &str, input: f64, output: f64, long_context: bool| Model {
+        price: Some(Price {
+            input,
+            output,
+            long_context,
+            ..Price::default()
+        }),
+        ..model(id)
+    };
+    let app = app(&folder, "Acme");
+    let html = page(
+        &app,
+        &[
+            priced("acme/long", 1.25, 10.0, true),
+            priced("acme/tiny", 0.0001, 0.0, false),
+            model("acme/unknown"),
+        ],
+    );
+    let row = |id: &str| {
+        let from = html.find(&format!(r#"aria-label="Copy {id}""#)).unwrap();
+        html[from..].split("</tr>").next().unwrap().to_owned()
+    };
+    let long = row("acme/long");
+    assert!(long.contains(r#"data-label="Input price" data-value="1.25">from $1.25<"#));
+    assert!(long.contains(">from $10.00<"));
+    let tiny = row("acme/tiny");
+    assert!(tiny.contains(">$0.0001<") && tiny.contains(">free<"));
+    let unknown = row("acme/unknown");
+    assert!(!unknown.contains('$') && !unknown.contains("free"));
+    assert_eq!(html.matches("per million tokens").count(), 1);
+    assert!(!page(&app, &[model("acme/unknown")]).contains("per million tokens"));
 }
 
 #[tokio::test]

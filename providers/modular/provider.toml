@@ -13,3 +13,4 @@ key_url = "https://console.modular.com/api_keys"
 
 [models]
 list_path = "/models"
+models_dev = "modular"

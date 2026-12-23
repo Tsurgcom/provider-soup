@@ -11,3 +11,9 @@ env = ["NSCALE_SERVICE_TOKEN"]
 
 [models]
 list_path = "/models"
+
+[models.prices]
+per_tokens = 1000000
+input = "/pricing/input"
+output = "/pricing/output"
+cache_read = "/pricing/cached_input_read"

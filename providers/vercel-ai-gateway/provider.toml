@@ -12,3 +12,12 @@ key_url = "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys"
 
 [models]
 list_path = "/models"
+models_dev = "vercel"
+
+[models.prices]
+per_tokens = 1
+input = "/pricing/input"
+output = "/pricing/output"
+cache_read = "/pricing/input_cache_read"
+cache_write = "/pricing/input_cache_write"
+long_context = ["/pricing/input_tiers/1"]

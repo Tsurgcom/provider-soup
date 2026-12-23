@@ -15,6 +15,47 @@ When the client and the provider speak the same format, the body and the stream 
 
 Each provider is one folder, `providers/<id>/`, holding one `provider.toml`. `src/config.rs` defines the format and is the reference for it. Users add or replace providers with the same layout in `~/.config/provider-soup/providers/`. A provider never needs Rust code unless it has its own API format or sign-in.
 
+## Model lists
+
+A list leaves out models that cannot answer a conversation, such as those for embeddings, speech or images. The provider's own list decides by type, task, tags, input and output kinds, or methods; then models.dev; then a clear word in the name, such as `embedding` or `whisper`. When none of them says so, the model stays. A model in the provider's file is always listed, and `provider/model` is sent whether the model is listed or not.
+
+## Prices
+
+Prices are US dollars per million tokens. The first source that gives both an input and an output price wins, and its name is the `source` clients see:
+
+1. `file`: `price` of a model in the provider's file.
+2. `provider`: the provider's own list, read as `[models.prices]` says. When models.dev has the same input and output price, it fills in the cache prices the list lacks.
+3. `models.dev`: the entry for the provider named by `models_dev`.
+4. `local`: zero for `kind = "local"`, except for models that a local server runs in the cloud.
+
+Without any of these the price is unknown and left out. Never guess one, and never show an unknown price as zero.
+
+```toml
+[models]
+list_path = "/models"
+models_dev = "openrouter"                # the provider's ID on models.dev
+
+[models.prices]                          # JSON pointers into one entry of the list
+per_tokens = 1                           # what a listed price is for: 1, 1000 or 1000000 tokens
+input = "/pricing/prompt"
+output = "/pricing/completion"
+cache_read = "/pricing/input_cache_read"           # optional, like the two below
+cache_write = "/pricing/input_cache_write"
+long_context = ["/pricing/overrides/0/min_prompt_tokens"]   # hold something only when long prompts cost more
+
+[[models.known]]
+id = "example"
+price = { input = 0.25, output = 2.0, cache_read = 0.025, long_context = true }
+```
+
+Listed prices may be numbers or text, with or without `$`. Negative and unreadable ones are unknown, and so is a cache price of zero next to a paid input price. Describe only lists in US dollars, and only prices that all use the same unit.
+
+A model ID must match models.dev exactly, apart from upper and lower case. An ID that ends in a date also matches the same ID without it, unless some provider on models.dev sells that model at another price under a dated ID.
+
+`data/prices.json` is the part of models.dev built into the program. After adding a `models_dev`, and before a release, update it with `scripts/update-prices.py`. The script and `Catalog::from_models_dev` follow the same rules; change both.
+
+While the server runs and a connected provider has a `models_dev`, it fetches `https://models.dev/api.json` at most once a day and keeps the result in `prices.json` next to the user's files. The request says nothing about the user or their providers, nothing waits for it, and a failure keeps the old prices. `price_updates = false` in `config.toml` turns it off. `PROVIDER_SOUP_PRICES_URL` replaces the address; tests must set it, or `App::catalog_url`, to a local one.
+
 ## The user's files
 
 Both are in the folder `paths::config_dir()` returns, next to `providers/`.
@@ -27,6 +68,7 @@ Both are in the folder `paths::config_dir()` returns, next to `providers/`.
 
 ```toml
 hosts = ["soup.lan"]                     # names clients may use besides localhost and IP addresses
+price_updates = false                    # do not fetch prices from models.dev; true when left out
 
 [aliases]
 fast = ["groq/x", "cerebras/y"]          # tried in order
@@ -44,7 +86,7 @@ An alias moves on to its next model only after an error worth retrying, and only
 | `src/format/openai_responses.rs` | `pub struct OpenaiResponses;` and its `Codec` |
 | `src/format/anthropic.rs` | `pub struct AnthropicMessages;` and its `Codec` |
 | `src/format/gemini.rs` | `pub struct Gemini;` and its `Codec` |
-| `src/paths.rs`, `credentials.rs`, `upstream.rs`, `router.rs`, `models.rs`, `server.rs` | The running proxy |
+| `src/paths.rs`, `credentials.rs`, `upstream.rs`, `router.rs`, `models.rs`, `prices.rs`, `server.rs`, `data/`, `scripts/` | The running proxy |
 | `src/cli.rs`, `main.rs`, `dashboard.rs` | Commands and the web page |
 | `providers/` | Provider files |
 
@@ -70,10 +112,14 @@ fn is_connected(&self, id: &str, config: &ProviderConfig) -> bool        // conn
 fn config_dir() -> Option<PathBuf>   // PROVIDER_SOUP_HOME, else XDG_CONFIG_HOME/provider-soup, else ~/.config/provider-soup
 
 // models.rs: cached lists of the connected providers' models
-struct Model { provider, id, name, context_window, max_output_tokens }   // Serialize; id is "provider/model"
+struct Model { provider, id, name, context_window, max_output_tokens, price, price_source }   // Serialize; id is "provider/model"
 async fn list(state: &App, refresh: bool) -> Vec<Model>
 async fn list_soon(app: &App, wait: Duration) -> Vec<Model>              // what is known after `wait`; the rest keeps loading
 fn failures(app: &App) -> BTreeMap<String, Error>                        // providers whose last list failed
+
+// prices.rs
+fn costs(app: &App) -> BTreeMap<String, Cost>                            // estimated cost so far, by provider ID
+struct Cost { dollars, unpriced_tokens, starting_prices }                // tokens without a price, and whether long prompts may cost more
 
 // router.rs
 fn settings_problem(app: &App) -> Option<Error>                          // what is wrong with config.toml now
@@ -87,7 +133,7 @@ async fn serve(listener: tokio::net::TcpListener, app: App, shutdown: impl Futur
 fn page(app: &App, models: &[Model]) -> String                           // HTML for GET /
 ```
 
-HTTP API: `POST /v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/messages/count_tokens` (only for providers with the Anthropic API), `/v1beta/models/{model}:generateContent` and `:streamGenerateContent`; `GET /v1/models`, `/v1/models/{id}`, `/v1beta/models`, `/v1beta/models/{id}`, `/health`, `/`. `GET /v1/models` also has `"unavailable": [{"provider", "message"}]` when a provider could not list its models. The Gemini calls also work under `/v1`. A client that sends `x-goog-api-client` or `x-goog-api-key` gets models and errors in Gemini's shape there.
+HTTP API: `POST /v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/messages/count_tokens` (only for providers with the Anthropic API), `/v1beta/models/{model}:generateContent` and `:streamGenerateContent`; `GET /v1/models`, `/v1/models/{id}`, `/v1beta/models`, `/v1beta/models/{id}`, `/health`, `/`. `GET /v1/models` also has `"unavailable": [{"provider", "message"}]` when a provider could not list its models. It and `GET /v1/models/{id}` give a model with a known price `"pricing": {"input", "output", "cache_read", "cache_write", "long_context", "source"}`, without the parts that are unknown; `long_context` is there only when true. The Gemini calls also work under `/v1`. A client that sends `x-goog-api-client` or `x-goog-api-key` gets models and errors in Gemini's shape there.
 
 Commands: `provider-soup providers [--json]`, `connect [PROVIDER]`, `disconnect PROVIDER`, `models [--json]`, `serve [--port N]`, `start`, `stop`, `status [--json]`. `status --json` prints `{"running": bool, "url": "http://127.0.0.1:8790/v1", "version": "0.1.0", "providers": [{"id", "name", "connected"}]}`.
 

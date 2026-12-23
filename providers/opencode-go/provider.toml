@@ -13,3 +13,12 @@ key_url = "https://opencode.ai/console"
 
 [models]
 list_path = "/v1/models"
+models_dev = "opencode-go"
+
+[models.prices]
+per_tokens = 1000000
+input = "/cost/text/input/price"
+output = "/cost/text/output/price"
+cache_read = "/cost/text/input/cache/read"
+cache_write = "/cost/text/input/cache/write"
+long_context = ["/cost/text/input/overrides/0/when/context"]

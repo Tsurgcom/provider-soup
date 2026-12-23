@@ -1,7 +1,8 @@
 //! The models of every connected provider.
 
-use crate::config::{ModelConfig, ProviderConfig};
+use crate::config::{ModelConfig, Price, PricePaths, ProviderConfig};
 use crate::error::Error;
+use crate::prices::{self, PriceSource, has_word};
 use crate::server::App;
 use crate::upstream;
 use futures::future::join_all;
@@ -15,9 +16,59 @@ use std::time::{Duration, Instant};
 const KEEP: Duration = Duration::from_secs(600);
 const KEEP_FAILURE: Duration = Duration::from_secs(30);
 const MAX_PAGES: usize = 20;
+const INPUT_KINDS: [&str; 3] = [
+    "/architecture/input_modalities",
+    "/input_modalities",
+    "/modalities/input",
+];
+const OUTPUT_KINDS: [&str; 3] = [
+    "/architecture/output_modalities",
+    "/output_modalities",
+    "/modalities/output",
+];
+const TASKS: [&str; 5] = [
+    "/type",
+    "/task",
+    "/task/name",
+    "/model_type",
+    "/pipeline_tag",
+];
+const OTHER_TASKS: [&str; 20] = [
+    "asr",
+    "decision",
+    "decisions",
+    "embed",
+    "embedding",
+    "embeddings",
+    "evaluation",
+    "extraction",
+    "moderation",
+    "moderations",
+    "realtime",
+    "rerank",
+    "reranker",
+    "reranking",
+    "speech",
+    "stt",
+    "transcribe",
+    "transcription",
+    "transcriptions",
+    "tts",
+];
+const OTHER_NAMES: [&str; 9] = [
+    "embed",
+    "embedding",
+    "embeddings",
+    "moderation",
+    "rerank",
+    "reranker",
+    "transcribe",
+    "tts",
+    "whisper",
+];
 
 /// A model a connected provider offers.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Model {
     /// The provider's ID.
     pub provider: String,
@@ -29,6 +80,12 @@ pub struct Model {
     pub context_window: Option<u64>,
     /// The most output tokens, when known.
     pub max_output_tokens: Option<u64>,
+    /// What it costs, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price: Option<Price>,
+    /// Where the price is known from. It is there whenever the price is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price_source: Option<PriceSource>,
 }
 
 /// The lists fetched so far.
@@ -68,7 +125,7 @@ impl Lists {
 pub async fn list(state: &App, refresh: bool) -> Vec<Model> {
     let lists = connected(state).map(|(id, config)| async move {
         let listed = fetched(state, id, config, refresh).await;
-        describe(id, config, listed)
+        describe(state, id, config, listed)
     });
     sorted(join_all(lists).await)
 }
@@ -82,7 +139,8 @@ pub async fn list_soon(app: &App, wait: Duration) -> Vec<Model> {
     }
     let lists = connected(app).map(|(id, config)| {
         let kept = app.lists.kept(id, access(app, id, config));
-        describe(id, config, kept.map_or_else(Vec::new, |kept| kept.models))
+        let models = kept.map_or_else(Vec::new, |kept| kept.models);
+        describe(app, id, config, models)
     });
     sorted(lists.collect())
 }
@@ -98,21 +156,33 @@ pub fn failures(app: &App) -> BTreeMap<String, Error> {
         .collect()
 }
 
-fn connected(app: &App) -> impl Iterator<Item = (&str, &ProviderConfig)> {
+/// The connected providers, ordered by ID.
+pub(crate) fn connected(app: &App) -> impl Iterator<Item = (&str, &ProviderConfig)> {
     app.registry
         .iter()
         .filter(|(id, config)| app.credentials.is_connected(id, config))
 }
 
-fn describe(id: &str, config: &ProviderConfig, listed: Vec<ModelConfig>) -> Vec<Model> {
+fn describe(
+    app: &App,
+    id: &str,
+    config: &ProviderConfig,
+    mut listed: Vec<ModelConfig>,
+) -> Vec<Model> {
+    listed.retain(|model| !prices::cannot_chat(app, config, &model.id));
     merge(listed, &config.models.known)
         .into_iter()
-        .map(|model| Model {
-            provider: id.into(),
-            name: model.name.unwrap_or_else(|| model.id.clone()),
-            id: format!("{id}/{}", model.id),
-            context_window: model.context_window,
-            max_output_tokens: model.max_output_tokens,
+        .map(|model| {
+            let price = prices::find(app, config, &model.id, model.price);
+            Model {
+                provider: id.into(),
+                id: format!("{id}/{}", model.id),
+                name: model.name.unwrap_or(model.id),
+                context_window: model.context_window,
+                max_output_tokens: model.max_output_tokens,
+                price: price.map(|(price, _)| price),
+                price_source: price.map(|(_, source)| source),
+            }
         })
         .collect()
 }
@@ -177,6 +247,21 @@ pub fn output_limit(app: &App, id: &str, config: &ProviderConfig, model: &str) -
     either(|model| model.max_output_tokens).filter(|limit| context.is_none_or(|all| *limit < all))
 }
 
+/// The price of a provider's model and where it is from, using a list fetched before.
+pub fn price(
+    app: &App,
+    id: &str,
+    config: &ProviderConfig,
+    model: &str,
+) -> Option<(Price, PriceSource)> {
+    let kept = app.lists.kept(id, access(app, id, config));
+    let listed = kept.and_then(|kept| {
+        let mut models = kept.models.into_iter();
+        models.find(|listed| listed.id == model)?.price
+    });
+    prices::find(app, config, model, listed)
+}
+
 fn access(app: &App, id: &str, config: &ProviderConfig) -> u64 {
     let mut hasher = DefaultHasher::new();
     app.credentials.key(id, config).hash(&mut hasher);
@@ -197,7 +282,8 @@ async fn fetch(
     let mut page = path.to_owned();
     for _ in 0..MAX_PAGES {
         let answer = upstream::get_json(app, id, config, &page, wait).await?;
-        models.extend(read_list(&answer).ok_or_else(|| {
+        let prices = config.models.prices.as_ref();
+        models.extend(read_list(&answer, prices).ok_or_else(|| {
             Error::new(
                 502,
                 "invalid_answer",
@@ -236,17 +322,20 @@ fn next_page(answer: &Value) -> Option<(&'static str, String)> {
 }
 
 /// Reads a provider's list of models: an array, or an object holding one under `data`,
-/// `models` or `result`. Returns nothing when there is no list.
-pub fn read_list(answer: &Value) -> Option<Vec<ModelConfig>> {
+/// `models` or `result`. `prices` says where its entries give prices, if they do. Leaves out
+/// models that cannot answer a conversation, such as those for embeddings or speech. Returns
+/// nothing when there is no list.
+pub fn read_list(answer: &Value, prices: Option<&PricePaths>) -> Option<Vec<ModelConfig>> {
     let items = answer.as_array().or_else(|| {
         ["data", "models", "result"]
             .iter()
             .find_map(|key| answer.get(key)?.as_array())
     })?;
-    Some(items.iter().filter_map(read_model).collect())
+    let models = items.iter().filter_map(|item| read_model(item, prices));
+    Some(models.collect())
 }
 
-fn read_model(item: &Value) -> Option<ModelConfig> {
+fn read_model(item: &Value, prices: Option<&PricePaths>) -> Option<ModelConfig> {
     let text = |keys: &[&str]| {
         keys.iter()
             .find_map(|key| item.get(key)?.as_str().filter(|text| !text.is_empty()))
@@ -263,6 +352,9 @@ fn read_model(item: &Value) -> Option<ModelConfig> {
     };
     let id = item.as_str().or_else(|| text(&["id", "name", "model"]))?;
     let id = id.strip_prefix("models/").unwrap_or(id);
+    if !can_chat(item).unwrap_or_else(|| !is_named_otherwise(id)) {
+        return None;
+    }
     Some(ModelConfig {
         id: id.into(),
         name: text(&["display_name", "displayName", "name"])
@@ -286,7 +378,54 @@ fn read_model(item: &Value) -> Option<ModelConfig> {
             "/max_tokens",
         ]),
         format: None,
+        price: prices.and_then(|paths| prices::read_price(id, item, paths)),
     })
+}
+
+fn can_chat(item: &Value) -> Option<bool> {
+    let any_text = |paths: &[&str]| {
+        let mut lists = paths.iter().filter_map(|path| item.pointer(path));
+        let kinds = lists.find_map(|list| list.as_array().filter(|list| !list.is_empty()))?;
+        let text = |kind: &Value| kind.as_str().is_some_and(|kind| has_word(kind, "text"));
+        Some(kinds.iter().any(text))
+    };
+    let flag = |path: &str| item.pointer(path).and_then(Value::as_bool);
+    let methods = item.get("supportedGenerationMethods");
+    let refuses = any_text(&OUTPUT_KINDS) == Some(false)
+        || any_text(&INPUT_KINDS) == Some(false)
+        || flag("/capabilities/completion_chat") == Some(false)
+        || methods.and_then(Value::as_array).is_some_and(|methods| {
+            !methods.is_empty() && !methods.iter().any(|method| method == "generateContent")
+        });
+    if refuses {
+        return Some(false);
+    }
+    let tags = item.pointer("/metadata/tags").and_then(Value::as_array);
+    let tasks = TASKS.iter().filter_map(|path| item.pointer(path)?.as_str());
+    let tasks = tasks.chain(tags.into_iter().flatten().filter_map(Value::as_str));
+    let said: Vec<_> = tasks.filter_map(is_for_chat).collect();
+    (!said.is_empty()).then(|| said.contains(&true))
+}
+
+fn is_for_chat(task: &str) -> Option<bool> {
+    let any = |words: &[&str]| words.iter().any(|word| has_word(task, word));
+    if any(&["chat", "language", "llm"]) {
+        Some(true)
+    } else if any(&OTHER_TASKS)
+        || any(&["image", "video", "audio"]) && !task.to_ascii_lowercase().ends_with("text")
+    {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn is_named_otherwise(id: &str) -> bool {
+    OTHER_NAMES.iter().any(|name| has_word(id, name))
+        || id.rsplit('/').next().is_some_and(|name| {
+            let name = name.to_ascii_lowercase();
+            name == "dall-e" || name.starts_with("dall-e-")
+        })
 }
 
 fn merge(listed: Vec<ModelConfig>, known: &[ModelConfig]) -> Vec<ModelConfig> {
@@ -301,6 +440,7 @@ fn merge(listed: Vec<ModelConfig>, known: &[ModelConfig]) -> Vec<ModelConfig> {
                 listed.name = model.name.clone().or(listed.name.take());
                 listed.context_window = model.context_window.or(listed.context_window);
                 listed.max_output_tokens = model.max_output_tokens.or(listed.max_output_tokens);
+                listed.price = model.price.or(listed.price);
             }
             None => models.push(model.clone()),
         }

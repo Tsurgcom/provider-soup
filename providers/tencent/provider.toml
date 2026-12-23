@@ -12,3 +12,4 @@ key_url = "https://console.tencentcloud.com/tokenhub/apikey"
 
 [models]
 list_path = "/models"
+models_dev = "tencent-tokenhub"

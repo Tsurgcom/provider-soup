@@ -4,6 +4,7 @@
 //!
 //! ```toml
 //! hosts = ["soup.lan"]
+//! price_updates = false
 //!
 //! [aliases]
 //! fast = ["groq/x", "cerebras/y"]
@@ -21,12 +22,24 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 /// The user's `config.toml`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// Names, besides `localhost` and IP addresses, that clients may reach this program by.
     pub hosts: Vec<String>,
     /// The user's own model names.
     pub aliases: BTreeMap<String, Alias>,
+    /// Whether prices may be fetched from models.dev once a day.
+    pub price_updates: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            hosts: Vec::new(),
+            aliases: BTreeMap::new(),
+            price_updates: true,
+        }
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -34,6 +47,7 @@ pub struct Settings {
 struct Written {
     hosts: Vec<String>,
     aliases: BTreeMap<String, toml::Value>,
+    price_updates: Option<bool>,
 }
 
 /// What a user's own model name stands for.
@@ -108,6 +122,7 @@ impl Settings {
         Ok(Self {
             hosts: written.hosts,
             aliases,
+            price_updates: written.price_updates.unwrap_or(true),
         })
     }
 }

@@ -12,6 +12,7 @@ key_url = "https://longcat.chat/platform/api_keys"
 
 [models]
 list_path = "/models"
+models_dev = "longcat"
 
 [[models.known]]
 id = "LongCat-2.5"

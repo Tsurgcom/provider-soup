@@ -20,3 +20,4 @@ known = [
     { id = "openai.gpt-oss-120b" },
     { id = "meta.llama-3.3-70b-instruct" },
 ]
+models_dev = "oci"

@@ -12,3 +12,4 @@ key_url = "https://api.together.ai/settings/projects/~current/api-keys"
 
 [models]
 list_path = "/models"
+models_dev = "togetherai"

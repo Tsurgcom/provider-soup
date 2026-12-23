@@ -41,3 +41,4 @@ known = [
     { id = "global.moonshotai.kimi-k3.1", name = "Kimi K3.1 Pro", context_window = 1000000 },
     { id = "global.moonshotai.kimi-k3", name = "Kimi K3", context_window = 1000000 },
 ]
+models_dev = "amazon-bedrock"

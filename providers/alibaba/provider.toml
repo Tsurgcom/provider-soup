@@ -20,6 +20,7 @@ default = "ap-southeast-1"
 
 [models]
 list_path = "/models"
+models_dev = "alibaba"
 
 [[models.known]]
 id = "qwen4-max"

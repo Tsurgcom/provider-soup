@@ -18,3 +18,4 @@ anthropic-version = "2023-06-01"
 
 [models]
 list_path = "/models"
+models_dev = "anthropic"

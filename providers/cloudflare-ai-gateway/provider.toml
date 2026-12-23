@@ -21,6 +21,9 @@ env = ["CLOUDFLARE_ACCOUNT_ID"]
 prompt = "AI Gateway name"
 default = "default"
 
+[models]
+models_dev = "cloudflare-ai-gateway"
+
 [[models.known]]
 id = "openai/gpt-6.3-astra"
 

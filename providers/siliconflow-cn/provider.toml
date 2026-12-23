@@ -12,6 +12,7 @@ key_url = "https://cloud.siliconflow.cn/account/ak"
 
 [models]
 list_path = "/models?sub_type=chat"
+models_dev = "siliconflow-cn"
 
 [request]
 rename = { max_completion_tokens = "max_tokens" }

@@ -13,3 +13,4 @@ key_url = "https://dev.meta.ai/api-keys"
 
 [models]
 list_path = "/models"
+models_dev = "meta"

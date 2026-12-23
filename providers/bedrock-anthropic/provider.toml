@@ -37,3 +37,4 @@ known = [
     { id = "global.anthropic.claude-opus-4-7", name = "Claude Opus 4.7", context_window = 1000000, max_output_tokens = 128000 },
     { id = "global.anthropic.claude-haiku-4-5-20251001-v1:0", name = "Claude Haiku 4.5", context_window = 200000, max_output_tokens = 64000 },
 ]
+models_dev = "amazon-bedrock"

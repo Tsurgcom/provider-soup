@@ -13,3 +13,4 @@ key_url = "https://platform.openai.com/api-keys"
 
 [models]
 list_path = "/models"
+models_dev = "openai"

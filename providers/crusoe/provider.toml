@@ -21,3 +21,4 @@ known = [
     { id = "qwen/Qwen3.8-27B", name = "Qwen3.8 27B", context_window = 256000 },
     { id = "openai/gpt-oss-120b", name = "gpt-oss-120b", context_window = 128000 },
 ]
+models_dev = "crusoe"

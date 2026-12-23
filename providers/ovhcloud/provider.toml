@@ -13,3 +13,9 @@ optional = true
 
 [models]
 list_path = "/models"
+models_dev = "ovhcloud"
+
+[models.prices]
+per_tokens = 1
+input = "/pricing/prompt"
+output = "/pricing/completion"

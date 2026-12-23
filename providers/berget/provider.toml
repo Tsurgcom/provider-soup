@@ -11,3 +11,4 @@ key_url = "https://console.berget.ai"
 
 [models]
 list_path = "/models"
+models_dev = "berget"

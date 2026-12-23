@@ -9,6 +9,7 @@ pub mod format;
 pub mod ir;
 pub mod models;
 pub mod paths;
+pub mod prices;
 pub mod registry;
 pub mod router;
 pub mod server;

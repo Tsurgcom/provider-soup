@@ -12,3 +12,4 @@ key_url = "https://app.baseten.co/settings/api_keys"
 
 [models]
 list_path = "/models"
+models_dev = "baseten"

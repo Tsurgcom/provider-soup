@@ -45,3 +45,4 @@ known = [
     { id = "system.ai.qwen35-122b-a10b" },
     { id = "system.ai.llama-4-maverick" },
 ]
+models_dev = "databricks"

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const KEY: &str = "sk-right-0123456789";
+const NO_PRICES: &str = "http://127.0.0.1:1/api.json";
 
 struct Home {
     path: PathBuf,
@@ -56,6 +57,7 @@ list_path = "/models"
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("HOME", &self.path)
             .env("PROVIDER_SOUP_HOME", &self.path)
+            .env("PROVIDER_SOUP_PRICES_URL", NO_PRICES)
             .stdin(Stdio::null());
         command
     }
@@ -142,8 +144,11 @@ fn answer(mut stream: TcpStream, needs_key: bool, refusal: u16, seen: &Mutex<Vec
         .unwrap_or(0);
     let _ = reader.read_exact(&mut vec![0; length]);
     let allowed = !needs_key || head.contains(&format!("Bearer {KEY}\r\n"));
+    let asks = head.starts_with("POST ");
     seen.lock().unwrap().push(head);
-    let (status, body) = if allowed {
+    let (status, body) = if allowed && asks {
+        (200, CHAT.to_owned())
+    } else if allowed {
         (
             200,
             r#"{"data":[{"id":"small"},{"id":"large"}]}"#.to_owned(),
@@ -158,6 +163,7 @@ fn answer(mut stream: TcpStream, needs_key: bool, refusal: u16, seen: &Mutex<Vec
     );
 }
 
+const CHAT: &str = r#"{"id":"c","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"Hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000000,"completion_tokens":200000,"total_tokens":1200000}}"#;
 const BEARER: &str = "type = \"api_key\"\nkey_url = \"https://example.com/keys\"";
 
 #[test]
@@ -611,6 +617,128 @@ fn a_key_stays_with_the_address_it_was_given_for() {
     assert!(home.connected("acme"));
 }
 
+const PRICED: &str = r#"
+[[models.known]]
+id = "tiny"
+context_window = 128000
+max_output_tokens = 16384
+price = { input = 0.0001, output = 0.30000000000000004 }
+[[models.known]]
+id = "huge"
+price = { input = 600.0, output = 0.0 }
+[[models.known]]
+id = "long"
+price = { input = 1.25, output = 10.0, cache_read = 0.125, long_context = true }
+[[models.known]]
+id = "secret-cloud"
+"#;
+
+#[test]
+fn shows_what_models_cost() {
+    let home = Home::new();
+    home.provider("acme", free_port(), "type = \"none\"", PRICED);
+    assert_eq!(code(&home.run(&["connect", "acme"])), 0);
+    let output = home.run(&["models"]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        text,
+        "\
+Prices are in US dollars per million tokens.
+
+MODEL                   INPUT       OUTPUT  CONTEXT  MAX OUTPUT
+acme/huge             $600.00         free
+acme/long          from $1.25  from $10.00
+acme/secret-cloud
+acme/tiny             $0.0001        $0.30   128000       16384
+"
+    );
+
+    let output = home.run(&["models", "--sort", "price", "--json"]);
+    let models: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
+    let ids: Vec<&str> = models.iter().map(|m| m["id"].as_str().unwrap()).collect();
+    assert_eq!(
+        ids,
+        ["acme/tiny", "acme/long", "acme/huge", "acme/secret-cloud"]
+    );
+    let expected = serde_json::json!({
+        "input": 1.25, "output": 10.0, "cache_read": 0.125, "long_context": true, "source": "file"
+    });
+    assert_eq!(models[1]["pricing"], expected);
+    assert!(models[3].get("pricing").is_none());
+
+    assert_eq!(code(&home.run(&["start", "--port", "0"])), 0);
+    let url = home.status()["url"].as_str().unwrap().to_owned();
+    let address = url.trim_start_matches("http://").trim_end_matches("/v1");
+    let answer = get(address, "/v1/models/acme/long");
+    let body = answer.split("\r\n\r\n").nth(1).unwrap();
+    let served: Value = serde_json::from_str(body).unwrap();
+    assert_eq!(served["pricing"], expected);
+}
+
+#[test]
+fn the_page_estimates_what_was_spent() {
+    let home = Home::new();
+    let provider = Provider::start(false, 401);
+    for id in ["one", "two", "three"] {
+        home.provider(id, provider.port, "type = \"none\"", PRICED);
+        assert_eq!(code(&home.run(&["connect", id])), 0);
+    }
+    assert_eq!(code(&home.run(&["start", "--port", "0"])), 0);
+    let url = home.status()["url"].as_str().unwrap().to_owned();
+    let address = url.trim_start_matches("http://").trim_end_matches("/v1");
+    for model in [
+        "one/tiny",
+        "two/long",
+        "two/secret-cloud",
+        "three/secret-cloud",
+    ] {
+        let body =
+            format!(r#"{{"model":"{model}","messages":[{{"role":"user","content":"Hello"}}]}}"#);
+        let answer = post(address, "/v1/chat/completions", &body);
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    }
+    let page = get(address, "/");
+    let cost = |id: &str| {
+        let start = page
+            .find(&format!(r#"<span class="id">{id}</span>"#))
+            .unwrap();
+        let row = page[start..].split("</tr>").next().unwrap().to_owned();
+        let cell = row.split(r#"data-label="Estimated cost">"#).nth(1).unwrap();
+        let cost = cell.split('<').next().unwrap().to_owned();
+        (cost, row.contains("leaves out 1,200,000 tokens"))
+    };
+    assert_eq!(cost("one"), ("$0.06".into(), false));
+    assert_eq!(cost("two"), ("at least $3.25".into(), true));
+    assert_eq!(cost("three"), ("unknown".into(), true));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_narrow_terminal_keeps_ids_and_prices() {
+    let home = Home::new();
+    let long = "a-model-with-a-really-long-identifier";
+    let known = format!(
+        "{PRICED}\n[[models.known]]\nid = \"{long}\"\nprice = {{ input = 2.0, output = 8.0 }}\n"
+    );
+    home.provider("acme", free_port(), "type = \"none\"", &known);
+    assert_eq!(code(&home.run(&["connect", "acme"])), 0);
+    let (text, _) = in_terminal(&home, 40, "models", &[]);
+    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    let at = lines.iter().position(|line| line.contains(long)).unwrap();
+    assert_eq!(lines[at], format!("acme/{long}"));
+    assert_eq!(
+        lines[at + 1].split_whitespace().collect::<Vec<_>>(),
+        ["$2.00", "$8.00"]
+    );
+    assert_eq!(lines[at + 1].len(), 40);
+    assert!(
+        !text.contains("CONTEXT") && !text.contains("16384"),
+        "{text}"
+    );
+    let (text, _) = in_terminal(&home, 100, "models", &[]);
+    assert!(text.contains("CONTEXT") && text.contains("16384"), "{text}");
+}
+
 #[test]
 fn warns_when_two_local_providers_share_an_address() {
     let home = Home::new();
@@ -725,6 +853,7 @@ fn in_terminal(
     let mut child = Command::new("script")
         .args(["-qec", &command, "/dev/null"])
         .env("PROVIDER_SOUP_HOME", &home.path)
+        .env("PROVIDER_SOUP_PRICES_URL", NO_PRICES)
         .env("TERM", "xterm")
         .env_remove("NO_COLOR")
         .stdin(Stdio::piped())

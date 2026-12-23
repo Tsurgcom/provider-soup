@@ -12,3 +12,4 @@ key_url = "https://cloud.digitalocean.com/model-studio/manage-keys"
 
 [models]
 list_path = "/models"
+models_dev = "digitalocean"

@@ -126,6 +126,65 @@ pub struct ModelConfig {
     /// The API this model needs when it differs from the provider's.
     #[serde(default)]
     pub format: Option<Format>,
+    /// What the provider charges for it.
+    #[serde(default)]
+    pub price: Option<Price>,
+}
+
+/// What a model costs, in US dollars per million tokens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Price {
+    /// Input tokens that no cache served.
+    pub input: f64,
+    /// Output tokens, reasoning included.
+    pub output: f64,
+    /// Input tokens read from the provider's cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read: Option<f64>,
+    /// Input tokens written to the provider's cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write: Option<f64>,
+    /// Whether long prompts cost more, so that this is a starting price.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub long_context: bool,
+}
+
+impl Price {
+    /// This price when every number in it is finite and not negative.
+    pub fn valid(self) -> Option<Self> {
+        let numbers = [
+            Some(self.input),
+            Some(self.output),
+            self.cache_read,
+            self.cache_write,
+        ];
+        let good = |number: f64| number.is_finite() && number >= 0.0;
+        numbers.into_iter().flatten().all(good).then_some(self)
+    }
+}
+
+/// Where the entries of a provider's model list give prices in US dollars, as JSON pointers
+/// into one entry. A list with prices in another currency is not described here.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PricePaths {
+    /// The number of tokens a listed price is for: 1, 1000 or 1000000.
+    pub per_tokens: u64,
+    /// The input price.
+    pub input: String,
+    /// The output price.
+    pub output: String,
+    /// The price of reading the cache.
+    #[serde(default)]
+    pub cache_read: Option<String>,
+    /// The price of writing the cache.
+    #[serde(default)]
+    pub cache_write: Option<String>,
+    /// Places that hold something only when long prompts cost more. Null, false, zero and empty
+    /// values count as nothing.
+    #[serde(default)]
+    pub long_context: Vec<String>,
 }
 
 /// Where a provider's models come from.
@@ -136,6 +195,10 @@ pub struct Models {
     pub list_path: Option<String>,
     /// Models known without asking, also used when listing fails.
     pub known: Vec<ModelConfig>,
+    /// Where the list gives prices, if it does.
+    pub prices: Option<PricePaths>,
+    /// The provider's ID on models.dev, whose prices fill in what the list leaves out.
+    pub models_dev: Option<String>,
 }
 
 /// Corrections applied to a request body before it is sent.
@@ -239,6 +302,32 @@ impl ProviderConfig {
         {
             if !path.starts_with('/') {
                 return Err(fail(format!("{path:?} must start with a slash")));
+            }
+        }
+        for model in &config.models.known {
+            if model.price.is_some_and(|price| price.valid().is_none()) {
+                let id = &model.id;
+                return Err(fail(format!("the price of {id:?} must not be negative")));
+            }
+        }
+        if let Some(prices) = &config.models.prices {
+            if config.models.list_path.is_none() {
+                return Err(fail("models.prices needs models.list_path".into()));
+            }
+            if !matches!(prices.per_tokens, 1 | 1000 | 1_000_000) {
+                return Err(fail(
+                    "models.prices.per_tokens must be 1, 1000 or 1000000".into(),
+                ));
+            }
+            let caches = prices.cache_read.iter().chain(&prices.cache_write);
+            for path in [&prices.input, &prices.output]
+                .into_iter()
+                .chain(caches)
+                .chain(&prices.long_context)
+            {
+                if !path.starts_with('/') {
+                    return Err(fail(format!("{path:?} must start with a slash")));
+                }
             }
         }
         for text in std::iter::once(&config.base_url).chain(config.headers.values()) {

@@ -13,3 +13,11 @@ key_url = "https://app.kilo.ai"
 
 [models]
 list_path = "/models"
+models_dev = "kilo"
+
+[models.prices]
+per_tokens = 1
+input = "/pricing/prompt"
+output = "/pricing/completion"
+cache_read = "/pricing/input_cache_read"
+cache_write = "/pricing/input_cache_write"

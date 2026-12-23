@@ -12,6 +12,7 @@ key_url = "https://chat.ant-ling.com/platform/api"
 
 [models]
 list_path = "/models"
+models_dev = "bailing"
 
 [[models.known]]
 id = "Ling-3.2-flash"

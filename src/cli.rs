@@ -1,8 +1,9 @@
 //! The `provider-soup` commands.
 
-use crate::config::{Auth, ConfigError, Kind, ProviderConfig, Variable};
+use crate::config::{Auth, ConfigError, Kind, Price, ProviderConfig, Variable};
 use crate::credentials::Credentials;
 use crate::error::Error;
+use crate::models::Model;
 use crate::registry::Registry;
 use crate::router::settings_problem;
 use crate::server::{self, App};
@@ -71,11 +72,14 @@ enum Command {
         /// The provider's ID or name
         provider: String,
     },
-    /// List the models of the connected providers
+    /// List the models of the connected providers and what they cost
     Models {
         /// Print JSON
         #[arg(long)]
         json: bool,
+        /// The order; by price puts the cheapest input first
+        #[arg(long, value_enum, value_name = "ORDER", default_value_t = Sort::Name)]
+        sort: Sort,
     },
     /// Run in this terminal until Ctrl-C
     Serve {
@@ -99,6 +103,12 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Sort {
+    Name,
+    Price,
 }
 
 struct Failure {
@@ -169,7 +179,7 @@ async fn execute(command: Command) -> Outcome {
             no_check,
         } => connect(&home, provider, &set, no_check).await,
         Command::Disconnect { provider } => disconnect(&home, &provider),
-        Command::Models { json } => list_models(&home, json).await,
+        Command::Models { json, sort } => list_models(&home, json, sort).await,
         Command::Serve { port, background } => serve(&home, port, background).await,
         Command::Start { port } => start(&home, port).await,
         Command::Stop => stop(&home).await,
@@ -617,13 +627,16 @@ fn list_providers(home: &Home, json: bool) -> Outcome {
     print(&table(&["ID", "NAME", "KIND", "STATE"], &rows))
 }
 
-async fn list_models(home: &Home, json: bool) -> Outcome {
+async fn list_models(home: &Home, json: bool, sort: Sort) -> Outcome {
     let app = home.app()?;
     if let Some(problem) = settings_problem(&app) {
         warn(&clean_lines(&problem.message));
     }
     let mut models = models::list(&app, true).await;
-    models.sort_by(|a, b| natural(&a.id, &b.id));
+    match sort {
+        Sort::Name => models.sort_by(|a, b| natural(&a.id, &b.id)),
+        Sort::Price => models.sort_by(by_price),
+    }
     let mut report = Report::default();
     report.add_failures(&app);
     let mut connected = false;
@@ -634,6 +647,7 @@ async fn list_models(home: &Home, json: bool) -> Outcome {
         }
     }
     if json {
+        let models: Vec<Value> = models.iter().map(describe_model).collect();
         return print_json(&models);
     }
     if models.is_empty() {
@@ -644,18 +658,140 @@ async fn list_models(home: &Home, json: bool) -> Outcome {
         });
         return Ok(());
     }
+    print(&model_table(&models, columns()))
+}
+
+fn describe_model(model: &Model) -> Value {
+    let mut item = json!({
+        "provider": model.provider,
+        "id": model.id,
+        "name": model.name,
+        "context_window": model.context_window,
+        "max_output_tokens": model.max_output_tokens,
+    });
+    if let (Some(price), Some(source)) = (model.price, model.price_source) {
+        item["pricing"] = json!(price);
+        item["pricing"]["source"] = json!(source);
+    }
+    item
+}
+
+/// One of a model's prices per million tokens: `$2.50`, `from $2.50` when long prompts cost
+/// more, `free`, or nothing when it is unknown.
+pub fn price_text(model: &Model, which: fn(&Price) -> f64) -> String {
+    match model.price.as_ref() {
+        None => String::new(),
+        Some(price) if which(price) == 0.0 => "free".into(),
+        Some(price) => {
+            let from = if price.long_context { "from " } else { "" };
+            format!("{from}{}", dollars(which(price), 6))
+        }
+    }
+}
+
+fn model_table(models: &[Model], columns: Option<usize>) -> String {
     let count = |n: Option<u64>| n.map(|n| n.to_string()).unwrap_or_default();
-    let rows: Vec<Vec<String>> = models
+    let mut head = vec!["MODEL", "INPUT", "OUTPUT", "CONTEXT", "MAX OUTPUT"];
+    let mut rows: Vec<Vec<String>> = models
         .iter()
         .map(|m| {
             vec![
                 clean(&m.id),
+                price_text(m, |price| price.input),
+                price_text(m, |price| price.output),
                 count(m.context_window),
                 count(m.max_output_tokens),
             ]
         })
         .collect();
-    print(&table(&["MODEL", "CONTEXT", "MAX OUTPUT"], &rows))
+    let mut text = String::new();
+    let mut prices = 2;
+    if rows.iter().all(|row| row[1].is_empty()) {
+        head.drain(1..3);
+        for row in &mut rows {
+            row.drain(1..3);
+        }
+        prices = 0;
+    } else {
+        text = "Prices are in US dollars per million tokens.\n\n".into();
+    }
+    let mut widths: Vec<usize> = (0..head.len())
+        .map(|at| {
+            let cells = rows.iter().map(|row| row[at].chars().count());
+            cells.chain([head[at].len()]).max().unwrap_or(0)
+        })
+        .collect();
+    if let Some(columns) = columns {
+        while widths.len() > prices + 1 && widths.iter().map(|w| w + 2).sum::<usize>() > columns + 2
+        {
+            widths.pop();
+        }
+        let others: usize = widths[1..].iter().map(|w| w + 2).sum();
+        widths[0] = widths[0].min(columns.saturating_sub(others).max(head[0].len()));
+    }
+    let line = |cells: &[String]| {
+        let mut line = cells[0].clone();
+        let mut end = widths[0];
+        if line.chars().count() > end && cells[1..widths.len()].iter().any(|c| !c.is_empty()) {
+            line.push('\n');
+        }
+        for (cell, width) in cells.iter().zip(&widths).skip(1) {
+            end += 2 + width;
+            let last = line.rsplit('\n').next().unwrap_or_default();
+            let gap = end.saturating_sub(last.chars().count() + cell.chars().count());
+            line.extend(std::iter::repeat_n(' ', gap));
+            line.push_str(cell);
+        }
+        line.trim_end().to_owned()
+    };
+    let head: Vec<String> = head.into_iter().map(str::to_owned).collect();
+    text.push_str(&out("2", &line(&head)));
+    text.push('\n');
+    for row in &rows {
+        text.push_str(&line(row));
+        text.push('\n');
+    }
+    text
+}
+
+fn columns() -> Option<usize> {
+    let stdout = std::io::stdout();
+    if !stdout.is_terminal() {
+        return None;
+    }
+    let size = stty(&["size"], stdout)?;
+    let columns = size.split(' ').nth(1)?.parse().ok()?;
+    (columns > 0).then_some(columns)
+}
+
+/// An amount in US dollars with at least `digits` significant digits and two decimals, so that
+/// small amounts stay readable: `$0.0001`, `$2.50`, `$600.00`.
+pub fn dollars(amount: f64, digits: u8) -> String {
+    let size = amount.abs().log10().floor();
+    let decimals = if size.is_finite() {
+        f64::from(digits) - 1.0 - size
+    } else {
+        2.0
+    };
+    let mut text = format!("{amount:.*}", decimals.clamp(2.0, 12.0) as usize);
+    let shortest = text.find('.').map_or(text.len(), |point| point + 3);
+    while text.len() > shortest && text.ends_with('0') {
+        text.pop();
+    }
+    format!("${text}")
+}
+
+/// Orders models by input price, then output price, with unknown prices last.
+fn by_price(a: &Model, b: &Model) -> Ordering {
+    let key = |model: &Model| match &model.price {
+        Some(price) => (price.input, price.output),
+        None => (f64::INFINITY, f64::INFINITY),
+    };
+    let ((a_input, a_output), (b_input, b_output)) = (key(a), key(b));
+    a_input
+        .total_cmp(&b_input)
+        .then(a_output.total_cmp(&b_output))
+        .then_with(|| natural(&a.id, &b.id))
 }
 
 fn find_provider(registry: &Registry, name: &str) -> Outcome<String> {
@@ -1561,23 +1697,24 @@ impl RawTerminal {
     fn enter() -> Outcome<Self> {
         let fail =
             || failed("This terminal cannot hide typing. Send the key on standard input instead.");
-        let saved = stty(&["-g"]).ok_or_else(fail)?;
+        let saved = stty(&["-g"], Stdio::inherit()).ok_or_else(fail)?;
         let raw = Self { saved };
-        stty(&["-icanon", "-echo", "-isig", "min", "1", "time", "0"]).ok_or_else(fail)?;
+        let modes = ["-icanon", "-echo", "-isig", "min", "1", "time", "0"];
+        stty(&modes, Stdio::inherit()).ok_or_else(fail)?;
         Ok(raw)
     }
 }
 
 impl Drop for RawTerminal {
     fn drop(&mut self) {
-        stty(&[&self.saved]);
+        stty(&[&self.saved], Stdio::inherit());
     }
 }
 
-fn stty(args: &[&str]) -> Option<String> {
+fn stty(args: &[&str], terminal: impl Into<Stdio>) -> Option<String> {
     let output = std::process::Command::new("stty")
         .args(args)
-        .stdin(Stdio::inherit())
+        .stdin(terminal)
         .stderr(Stdio::null())
         .output()
         .ok()?;
@@ -1732,7 +1869,7 @@ fn draw_picker(
     selected: usize,
     drawn: usize,
 ) -> usize {
-    let size = stty(&["size"]).unwrap_or_default();
+    let size = stty(&["size"], Stdio::inherit()).unwrap_or_default();
     let mut size = size.split(' ').filter_map(|n| n.parse::<usize>().ok());
     let rows = size.next().filter(|n| *n > 0).unwrap_or(24);
     let columns = size.next().filter(|n| *n > 0).unwrap_or(80);

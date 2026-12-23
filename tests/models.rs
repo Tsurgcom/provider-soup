@@ -5,9 +5,10 @@ use axum::{Router, routing::get};
 use provider_soup::config::ProviderConfig;
 use provider_soup::credentials::Credentials;
 use provider_soup::models::{Model, failures, list, list_soon, output_limit, read_list};
+use provider_soup::prices::PriceSource;
 use provider_soup::registry::Registry;
 use provider_soup::server::App;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -111,7 +112,7 @@ fn once(number: usize, query: String, headers: HeaderMap) -> Response {
 #[test]
 fn lists_come_in_several_shapes() {
     let read = |answer| {
-        let models = read_list(&answer)?;
+        let models = read_list(&answer, None)?;
         let short = |m: provider_soup::config::ModelConfig| {
             (m.id, m.name, m.context_window, m.max_output_tokens)
         };
@@ -231,8 +232,94 @@ async fn known_models_complete_the_list() {
         name: "Bee".into(),
         context_window: Some(10),
         max_output_tokens: Some(6),
+        price: models[1].price,
+        price_source: Some(PriceSource::Local),
     };
     assert_eq!(models[1], wanted);
+}
+
+#[test]
+fn models_that_cannot_answer_a_conversation_are_left_out() {
+    let kept = |item: Value| {
+        let models = read_list(&json!([item]), None).unwrap();
+        models.len() == 1
+    };
+    for id in [
+        "text-embedding-3-small",
+        "gemini-embedding-2",
+        "qwen3-embedding-8b",
+        "nomic-embed-text:latest",
+        "cohere/rerank-v5-pro",
+        "BAAI/bge-reranker-v2-m3",
+        "openai/whisper-large-v3",
+        "gpt-4o-transcribe",
+        "gemini-2.5-flash-preview-tts",
+        "omni-moderation-latest",
+        "dall-e-3",
+        "openai/dall-e-2",
+    ] {
+        assert!(!kept(json!({"id": id, "object": "model"})), "{id}");
+        assert!(kept(json!({"id": id, "type": "chat"})), "{id}");
+    }
+    for id in [
+        "gemini-decision-1",
+        "jev-1.16",
+        "embedded-coder",
+        "whisperer",
+        "mistral-large",
+        "attsu",
+        "dall-easy",
+        "gemini-3-pro-image",
+    ] {
+        assert!(kept(json!({"id": id, "object": "model"})), "{id}");
+    }
+
+    for item in [
+        json!({"id": "a", "type": "embedding"}),
+        json!({"id": "a", "type": "openai/embeddings"}),
+        json!({"id": "a", "type": "internal/video-generations/submit"}),
+        json!({"id": "a", "type": "image"}),
+        json!({"id": "a", "type": "evaluation"}),
+        json!({"id": "a", "task": {"id": "1", "name": "Text Embeddings"}}),
+        json!({"id": "a", "task": {"name": "Automatic Speech Recognition"}}),
+        json!({"id": "a", "task": "text-to-image"}),
+        json!({"id": "a", "metadata": {"tags": ["embed"]}}),
+        json!({"id": "a", "architecture": {"output_modalities": ["image"]}}),
+        json!({"id": "a", "type": "language", "modalities": {"input": ["audio"], "output": ["text"]}}),
+        json!({"id": "a", "capabilities": {"completion_chat": false}}),
+        json!({"name": "models/a", "supportedGenerationMethods": ["embedContent"]}),
+    ] {
+        assert!(!kept(item.clone()), "{item}");
+    }
+    for item in [
+        json!({"id": "a", "type": "language"}),
+        json!({"id": "a", "type": "openai/chat-completions"}),
+        json!({"id": "a", "type": "anthropic/messages"}),
+        json!({"id": "a", "type": "code"}),
+        json!({"id": "a", "task": {"name": "Text Generation"}}),
+        json!({"id": "a", "task": "image-text-to-text"}),
+        json!({"id": "a", "metadata": {"tags": ["vision", "chat"]}}),
+        json!({"id": "a", "metadata": {"tags": []}}),
+        json!({"id": "a", "architecture": {"output_modalities": ["image", "text"]}}),
+        json!({"id": "a", "modalities": {"input": [], "output": []}}),
+        json!({"id": "a", "capabilities": {"completion_chat": true}}),
+        json!({"name": "models/a", "supportedGenerationMethods": ["generateContent", "countTokens"]}),
+    ] {
+        assert!(kept(item.clone()), "{item}");
+    }
+}
+
+#[tokio::test]
+async fn a_model_in_the_providers_file_is_always_listed() {
+    let embeddings: Reply = |_, _, _| {
+        let body =
+            json!({"data": [{"id": "text-embedding-3-small"}, {"id": "embed-2"}, {"id": "a"}]});
+        body.to_string().into_response()
+    };
+    let mock = Mock::new(0, embeddings).await;
+    let known = "[[models.known]]\nid = \"embed-2\"\n";
+    let fixture = Fixture::new("always", &[("p", &mock, known)]);
+    assert_eq!(fixture.ids(false).await, ["p/a", "p/embed-2"]);
 }
 
 #[tokio::test]

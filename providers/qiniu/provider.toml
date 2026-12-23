@@ -12,3 +12,4 @@ key_url = "https://portal.qiniu.com/ai-inference/api-key"
 
 [models]
 list_path = "/models"
+models_dev = "qiniu-ai"

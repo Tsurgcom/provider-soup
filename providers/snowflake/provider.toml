@@ -47,6 +47,7 @@ known = [
     { id = "grok-4.7" },
     { id = "llama3.1-8b" },
 ]
+models_dev = "snowflake-cortex"
 
 [request]
 drop = ["audio"]

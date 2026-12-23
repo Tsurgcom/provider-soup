@@ -12,6 +12,7 @@ key_url = "https://bigmodel.cn/usercenter/proj-mgmt/apikeys"
 
 [models]
 list_path = "/models"
+models_dev = "zhipuai"
 
 [[models.known]]
 id = "glm-5.4"

@@ -13,3 +13,4 @@ key_url = "https://tinker.thinkingmachines.ai/keys"
 
 [models]
 list_path = "/models"
+models_dev = "thinkingmachines"

@@ -12,3 +12,4 @@ key_url = "https://forge.coreweave.com/settings"
 
 [models]
 list_path = "/models"
+models_dev = "wandb"

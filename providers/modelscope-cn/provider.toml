@@ -12,3 +12,4 @@ key_url = "https://modelscope.cn/my/myaccesstoken"
 
 [models]
 list_path = "/models"
+models_dev = "modelscope"

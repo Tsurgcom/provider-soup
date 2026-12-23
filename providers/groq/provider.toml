@@ -12,6 +12,7 @@ key_url = "https://console.groq.com/keys"
 
 [models]
 list_path = "/models"
+models_dev = "groq"
 
 [request]
 drop = ["logprobs", "logit_bias", "top_logprobs"]

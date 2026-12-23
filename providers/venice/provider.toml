@@ -11,3 +11,12 @@ key_url = "https://venice.ai/settings/api"
 
 [models]
 list_path = "/models"
+models_dev = "venice"
+
+[models.prices]
+per_tokens = 1000000
+input = "/model_spec/pricing/input/usd"
+output = "/model_spec/pricing/output/usd"
+cache_read = "/model_spec/pricing/cache_input/usd"
+cache_write = "/model_spec/pricing/cache_write/usd"
+long_context = ["/model_spec/pricing/extended"]

@@ -12,3 +12,4 @@ key_url = "https://app.tensorx.ai/dashboard/keys"
 
 [models]
 list_path = "/models"
+models_dev = "tensorx"

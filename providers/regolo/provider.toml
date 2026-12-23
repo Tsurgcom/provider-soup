@@ -12,3 +12,4 @@ key_url = "https://dashboard.regolo.ai/"
 
 [models]
 list_path = "/models"
+models_dev = "regolo-ai"

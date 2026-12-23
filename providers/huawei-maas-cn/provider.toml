@@ -9,6 +9,9 @@ base_url = "https://api.modelarts-maas.com/openai/v1"
 [auth]
 type = "api_key"
 
+[models]
+models_dev = "huawei-maas"
+
 [[models.known]]
 id = "openpangu-2.1-pro"
 

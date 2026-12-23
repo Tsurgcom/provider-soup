@@ -12,3 +12,4 @@ key_url = "https://deepinfra.com/dash/keys"
 
 [models]
 list_path = "/models"
+models_dev = "deepinfra"

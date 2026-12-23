@@ -32,12 +32,12 @@ The API is at `http://127.0.0.1:8790/v1`. Open <http://127.0.0.1:8790/> for a pa
 | `provider-soup providers` | Lists every provider and whether it is connected |
 | `provider-soup connect [PROVIDER]` | Saves a provider's key |
 | `provider-soup disconnect PROVIDER` | Forgets it |
-| `provider-soup models` | Lists the models of the connected providers |
+| `provider-soup models` | Lists the models of the connected providers and what they cost |
 | `provider-soup start`, `stop` | Runs it in the background, and stops it |
 | `provider-soup serve` | Runs it in this terminal |
 | `provider-soup status` | Shows whether it is running, what is connected and what is wrong |
 
-`connect` and `disconnect` also take a provider's name. `stop` and `status` find every server that uses the same settings folder, including ones started with `serve`. `start` and `serve` take `--port N`. `providers`, `models` and `status` take `--json`. Commands exit with 0 for success, 1 for failure, 2 for wrong usage and 130 when you cancel.
+`connect` and `disconnect` also take a provider's name. `stop` and `status` find every server that uses the same settings folder, including ones started with `serve`. `start` and `serve` take `--port N`. `providers`, `models` and `status` take `--json`. `models --sort price` lists the cheapest input first. Commands exit with 0 for success, 1 for failure, 2 for wrong usage and 130 when you cancel.
 
 In a script, send the key on standard input:
 
@@ -137,6 +137,34 @@ Save it as `my-server/provider.toml`, run `provider-soup connect my-server`, and
 `connect` shows the address your key will be sent to before it asks for the key. A file with the ID of a built-in provider replaces it, and `connect` says so. Your own providers are marked `custom` in `providers`, `status` and the web page, and are used only after you connect them, even when their environment variable is set. If you later change the address in the file, connect the provider again: the saved key is not sent to the new address.
 
 A file that cannot be used is left out, with a warning that says why. `format` is `openai_chat`, `openai_responses`, `anthropic_messages` or `gemini`. [`src/config.rs`](src/config.rs) describes every field, and [`providers/`](providers/) has the built-in files to copy from.
+
+## Prices
+
+`provider-soup models`, the web page and `GET /v1/models` show what models cost in US dollars per million tokens. The first of these that has a price is used:
+
+1. the provider's file
+2. the provider's own list of models
+3. [models.dev](https://models.dev), a public list of model prices
+
+A model on your own machine is free unless its file says otherwise. An unknown price is left blank. `from $1.25` means that long prompts cost more.
+
+To set a price yourself, add the model to the provider's file. For a built-in provider, first copy its file from [`providers/`](providers/) to `~/.config/provider-soup/providers/<id>/provider.toml`, then connect it again.
+
+```toml
+[[models.known]]
+id = "my-model"
+price = { input = 0.25, output = 2.0, cache_read = 0.025 }
+```
+
+`cache_read` and `cache_write` are optional. Restart provider-soup to use the change.
+
+While it runs, provider-soup fetches the models.dev list once a day, if a connected provider uses it. The request says nothing about your providers, keys or use. To turn it off, add this to `config.toml` above any `[section]`:
+
+```toml
+price_updates = false
+```
+
+The web page also estimates what each provider has cost since provider-soup started, from the tokens it reported. It says "at least" when part of the use had no known price or long prompts may have cost more. These are estimates: the provider's bill decides.
 
 ## Security
 

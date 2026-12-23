@@ -18,3 +18,4 @@ prompt = "Azure OpenAI resource name"
 
 [models]
 list_path = "/models"
+models_dev = "azure"

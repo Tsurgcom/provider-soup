@@ -12,3 +12,4 @@ key_url = "https://app.wafer.ai"
 
 [models]
 list_path = "/models"
+models_dev = "wafer.ai"

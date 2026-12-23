@@ -12,3 +12,16 @@ key_url = "https://novita.ai/settings/key-management"
 
 [models]
 list_path = "/models"
+models_dev = "novita-ai"
+
+[models.prices]
+per_tokens = 1000000
+input = "/pricing/prompt/price_per_m_decimal"
+output = "/pricing/completion/price_per_m_decimal"
+cache_read = "/pricing/input_cache_read/price_per_m_decimal"
+cache_write = "/pricing/input_cache_write/price_per_m_decimal"
+long_context = ["/tiered_billing_configs/1/min_tokens"]
+
+[[models.known]]
+id = "qwen/qwen3-vl-plus"
+price = { input = 0.144, output = 1.434, cache_read = 0.014, cache_write = 0.18, long_context = true }

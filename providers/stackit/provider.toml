@@ -19,3 +19,4 @@ known = [
     { id = "google/gemma-4-31B-it", name = "Gemma 4 31B" },
     { id = "cortecs/Llama-3.3-70B-Instruct-FP8-Dynamic", name = "Llama 3.3 70B" },
 ]
+models_dev = "stackit"

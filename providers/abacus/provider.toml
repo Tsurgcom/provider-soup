@@ -12,3 +12,10 @@ key_url = "https://routellm-apis.abacus.ai/"
 
 [models]
 list_path = "/models"
+models_dev = "abacus"
+
+[models.prices]
+per_tokens = 1
+input = "/input_token_rate"
+output = "/output_token_rate"
+cache_read = "/cached_input_token_rate"

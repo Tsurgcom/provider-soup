@@ -11,4 +11,11 @@ env = ["NANOGPT_API_KEY"]
 key_url = "https://nano-gpt.com/api"
 
 [models]
-list_path = "/models"
+list_path = "/models?detailed=true"
+models_dev = "nano-gpt"
+
+[models.prices]
+per_tokens = 1000000
+input = "/pricing/prompt"
+output = "/pricing/completion"
+long_context = ["/pricing/highContextThresholdTokens"]
