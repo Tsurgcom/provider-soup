@@ -1,0 +1,16 @@
+name = "Mistral AI"
+kind = "cloud"
+search = ["codestral", "devstral", "magistral", "ministral", "le chat"]
+website = "https://mistral.ai"
+docs = "https://docs.mistral.ai/inference/conversations/chat-completion"
+format = "openai_chat"
+base_url = "https://api.mistral.ai"
+path = "/openai/v1/chat/completions"
+
+[auth]
+type = "api_key"
+env = ["MISTRAL_API_KEY"]
+key_url = "https://console.mistral.ai"
+
+[models]
+list_path = "/v1/models"

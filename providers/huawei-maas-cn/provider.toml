@@ -1,0 +1,28 @@
+name = "Huawei Cloud MaaS (China)"
+kind = "cloud"
+search = ["pangu", "modelarts", "华为云", "盘古"]
+website = "https://www.huaweicloud.com/product/modelarts.html"
+docs = "https://support.huaweicloud.com/model-call-maas/model-call-021.html"
+format = "openai_chat"
+base_url = "https://api.modelarts-maas.com/openai/v1"
+
+[auth]
+type = "api_key"
+
+[[models.known]]
+id = "openpangu-2.1-pro"
+
+[[models.known]]
+id = "glm-5.4"
+
+[[models.known]]
+id = "glm-5.3"
+
+[[models.known]]
+id = "glm-5.2"
+
+[[models.known]]
+id = "deepseek-v4.1-flash-1017"
+
+[[models.known]]
+id = "DeepSeek-V4.1-Flash-1214"

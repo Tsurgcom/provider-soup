@@ -1,0 +1,14 @@
+name = "TensorX"
+kind = "cloud"
+website = "https://tensorx.ai"
+docs = "https://docs.tensorx.ai/api-reference/overview"
+format = "openai_chat"
+base_url = "https://api.tensorx.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["TENSORX_API_KEY"]
+key_url = "https://app.tensorx.ai/dashboard/keys"
+
+[models]
+list_path = "/models"

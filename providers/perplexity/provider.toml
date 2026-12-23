@@ -1,0 +1,29 @@
+name = "Perplexity"
+kind = "cloud"
+search = ["sonar", "pplx"]
+website = "https://www.perplexity.ai"
+docs = "https://docs.perplexity.ai/api-reference/gateway-chat-completions-post"
+format = "openai_chat"
+base_url = "https://api.perplexity.ai/orchestrator/v1"
+
+[auth]
+type = "api_key"
+env = ["PERPLEXITY_API_KEY"]
+key_url = "https://console.perplexity.ai/project/keys"
+
+[models]
+list_path = "/models"
+
+[request]
+drop = [
+    "seed",
+    "logit_bias",
+    "functions",
+    "function_call",
+    "modalities",
+    "audio",
+    "prediction",
+    "web_search_options",
+    "moderation",
+    "prompt_cache_retention",
+]

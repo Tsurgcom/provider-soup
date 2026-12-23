@@ -1,0 +1,14 @@
+name = "ModelScope"
+kind = "cloud"
+search = ["alibaba", "魔搭"]
+website = "https://www.modelscope.ai"
+docs = "https://www.modelscope.ai/docs/model-service/API-Inference/intro"
+format = "openai_chat"
+base_url = "https://api-inference.modelscope.ai/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://modelscope.ai/my/myaccesstoken"
+
+[models]
+list_path = "/models"

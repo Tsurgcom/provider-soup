@@ -1,0 +1,18 @@
+name = "OpenVINO Model Server"
+kind = "local"
+search = ["OVMS", "Intel"]
+website = "https://github.com/openvinotoolkit/model_server"
+docs = "https://docs.openvino.ai/2026/model-server/ovms_docs_llm_quickstart.html"
+format = "openai_chat"
+base_url = "{address}/v1"
+
+[auth]
+type = "api_key"
+optional = true
+
+[variables.address]
+prompt = "Server address"
+default = "http://127.0.0.1:8000"
+
+[models]
+list_path = "/models"

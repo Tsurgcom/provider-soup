@@ -1,0 +1,15 @@
+name = "Martian Gateway"
+kind = "gateway"
+search = ["withmartian"]
+website = "https://withmartian.com"
+docs = "https://docs.withmartian.com/gateway"
+format = "openai_chat"
+base_url = "https://api.withmartian.com/v1"
+
+[auth]
+type = "api_key"
+env = ["MARTIAN_API_KEY"]
+key_url = "https://app.withmartian.com"
+
+[models]
+list_path = "/models"

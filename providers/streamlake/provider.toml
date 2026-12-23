@@ -1,0 +1,13 @@
+name = "StreamLake (Kuaishou)"
+kind = "cloud"
+search = ["kat-coder", "kwai", "kwaikat", "vanchin", "快手"]
+website = "https://www.streamlake.ai"
+docs = "https://www.streamlake.ai/document/DOC/mg6k6nlp8j6qxicx4c9"
+format = "openai_chat"
+base_url = "https://vanchin.streamlake.ai/api/gateway/v1/endpoints"
+
+[auth]
+type = "api_key"
+
+[models]
+list_path = "/models"

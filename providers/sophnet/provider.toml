@@ -1,0 +1,13 @@
+name = "SophNet"
+kind = "cloud"
+search = ["sophgo", "tokenforce", "算能"]
+website = "https://www.sophnet.com"
+docs = "https://www.sophnet.com/docs/component/API.html"
+format = "openai_chat"
+base_url = "https://api.sophnet.com/v1"
+
+[auth]
+type = "api_key"
+
+[models]
+list_path = "/models"

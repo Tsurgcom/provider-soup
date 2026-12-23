@@ -1,0 +1,14 @@
+name = "Abacus.AI RouteLLM"
+kind = "gateway"
+search = ["Abacus AI", "ChatLLM"]
+website = "https://abacus.ai"
+docs = "https://routellm-apis.abacus.ai/"
+format = "openai_chat"
+base_url = "https://routellm.abacus.ai/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://routellm-apis.abacus.ai/"
+
+[models]
+list_path = "/models"

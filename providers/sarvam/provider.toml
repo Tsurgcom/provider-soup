@@ -1,0 +1,17 @@
+name = "Sarvam AI"
+kind = "cloud"
+search = ["indus"]
+website = "https://www.sarvam.ai"
+docs = "https://docs.sarvam.ai/api/token-factory/chat-completions"
+format = "openai_chat"
+base_url = "https://api.sarvam.ai/v2"
+
+[auth]
+type = "api_key"
+header = "api-subscription-key"
+prefix = ""
+env = ["SARVAM_API_KEY"]
+key_url = "https://indus.sarvam.ai/key-management"
+
+[models]
+list_path = "/models"

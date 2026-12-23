@@ -1,0 +1,17 @@
+name = "LG AI Research (EXAONE)"
+kind = "cloud"
+search = ["엑사원"]
+website = "https://www.lgresearch.ai/exaone"
+docs = "https://docs.exaone.ai/ko/docs/k-exaone"
+format = "openai_chat"
+base_url = "https://api.exaone.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["EXAONE_API_KEY"]
+
+[models]
+list_path = "/models"
+
+[[models.known]]
+id = "k-exaone"

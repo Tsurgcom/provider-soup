@@ -1,0 +1,15 @@
+name = "Inception"
+kind = "cloud"
+search = ["mercury"]
+website = "https://www.inceptionlabs.ai"
+docs = "https://docs.inceptionlabs.ai/get-started"
+format = "openai_chat"
+base_url = "https://api.inceptionlabs.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["INCEPTION_API_KEY"]
+key_url = "https://platform.inceptionlabs.ai/dashboard/api-keys"
+
+[models]
+list_path = "/models"

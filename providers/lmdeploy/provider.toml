@@ -1,0 +1,18 @@
+name = "LMDeploy"
+kind = "local"
+search = ["InternLM"]
+website = "https://github.com/InternLM/lmdeploy"
+docs = "https://lmdeploy.readthedocs.io/en/latest/llm/api_server.html"
+format = "openai_chat"
+base_url = "{address}/v1"
+
+[auth]
+type = "api_key"
+optional = true
+
+[variables.address]
+prompt = "Server address"
+default = "http://127.0.0.1:23333"
+
+[models]
+list_path = "/models"

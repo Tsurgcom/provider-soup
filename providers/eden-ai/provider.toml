@@ -1,0 +1,13 @@
+name = "Eden AI"
+kind = "gateway"
+website = "https://www.edenai.co"
+docs = "https://www.edenai.co/docs/v3/llms/chat-completions"
+format = "openai_chat"
+base_url = "https://api.edenai.run/v3"
+
+[auth]
+type = "api_key"
+key_url = "https://app.edenai.run/"
+
+[models]
+list_path = "/models"

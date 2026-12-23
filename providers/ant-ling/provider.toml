@@ -1,0 +1,26 @@
+name = "Ant Ling"
+kind = "cloud"
+search = ["ant group", "alipay", "inclusionai", "bailing", "ring", "蚂蚁", "百灵"]
+website = "https://developer.ant-ling.com"
+docs = "https://developer.ant-ling.com/en/docs/api-reference/chat/openai/"
+format = "openai_chat"
+base_url = "https://api.ant-ling.com/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://chat.ant-ling.com/platform/api"
+
+[models]
+list_path = "/models"
+
+[[models.known]]
+id = "Ling-3.2-flash"
+
+[[models.known]]
+id = "Ling-3.2-air"
+
+[[models.known]]
+id = "Ling-3.1-flash"
+
+[[models.known]]
+id = "Ling-3.0-tiny"

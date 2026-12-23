@@ -1,0 +1,14 @@
+name = "GreenNode (VNG Cloud)"
+kind = "cloud"
+search = ["vngcloud", "agentbase"]
+website = "https://greennode.ai"
+docs = "https://docs.greennode.ai/ai-stack/model-as-a-service/guides/compatibility"
+format = "openai_chat"
+base_url = "https://maas-llm-aiplatform-hcm.api.vngcloud.vn/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://aiplatform.console.greennode.ai/keys"
+
+[models]
+list_path = "/models"

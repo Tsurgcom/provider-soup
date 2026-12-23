@@ -1,0 +1,14 @@
+name = "Telnyx Inference"
+kind = "cloud"
+website = "https://telnyx.com"
+docs = "https://developers.telnyx.com/docs/inference/getting-started"
+format = "openai_chat"
+base_url = "https://api.telnyx.com/v2/ai/openai"
+
+[auth]
+type = "api_key"
+env = ["TELNYX_API_KEY"]
+key_url = "https://portal.telnyx.com/#/app/api-keys"
+
+[models]
+list_path = "/models"

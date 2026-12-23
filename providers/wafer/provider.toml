@@ -1,0 +1,14 @@
+name = "Wafer"
+kind = "cloud"
+website = "https://wafer.ai"
+docs = "https://docs.wafer.ai/serverless"
+format = "openai_chat"
+base_url = "https://pass.wafer.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["WAFER_API_KEY"]
+key_url = "https://app.wafer.ai"
+
+[models]
+list_path = "/models"

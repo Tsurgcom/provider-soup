@@ -1,0 +1,19 @@
+name = "Writer"
+kind = "cloud"
+search = ["palmyra"]
+website = "https://writer.com"
+docs = "https://dev.writer.com/api-reference/completion-api/chat-completion"
+format = "openai_chat"
+base_url = "https://api.writer.com/v1"
+path = "/chat"
+
+[auth]
+type = "api_key"
+env = ["WRITER_API_KEY"]
+key_url = "https://app.writer.com/controlcenter"
+
+[models]
+list_path = "/models"
+known = [
+    { id = "palmyra-x6", name = "Palmyra X6", context_window = 1000000, max_output_tokens = 8192 },
+]

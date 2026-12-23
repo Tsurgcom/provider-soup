@@ -1,0 +1,14 @@
+name = "Concentrate"
+kind = "gateway"
+website = "https://concentrate.ai"
+docs = "https://concentrate.ai/docs/api-reference/introduction"
+format = "openai_responses"
+base_url = "https://api.concentrate.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["CONCENTRATE_API_KEY"]
+key_url = "https://concentrate.ai/api-keys"
+
+[models]
+list_path = "/models"

@@ -1,0 +1,14 @@
+name = "Baseten"
+kind = "cloud"
+website = "https://www.baseten.co"
+docs = "https://docs.baseten.co/reference/inference-api/chat-completions"
+format = "openai_chat"
+base_url = "https://inference.baseten.co/v1"
+
+[auth]
+type = "api_key"
+env = ["BASETEN_API_KEY"]
+key_url = "https://app.baseten.co/settings/api_keys"
+
+[models]
+list_path = "/models"

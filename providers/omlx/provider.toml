@@ -1,0 +1,18 @@
+name = "oMLX"
+kind = "local"
+website = "https://github.com/jundot/omlx"
+docs = "https://github.com/jundot/omlx/blob/main/README.md"
+format = "openai_chat"
+base_url = "{address}/v1"
+
+[auth]
+type = "api_key"
+env = ["OMLX_API_KEY"]
+optional = true
+
+[variables.address]
+prompt = "Server address"
+default = "http://127.0.0.1:8000"
+
+[models]
+list_path = "/models"

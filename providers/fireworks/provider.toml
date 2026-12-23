@@ -1,0 +1,14 @@
+name = "Fireworks AI"
+kind = "cloud"
+website = "https://fireworks.ai"
+docs = "https://docs.fireworks.ai/tools-sdks/openai-compatibility"
+format = "openai_chat"
+base_url = "https://api.fireworks.ai/inference/v1"
+
+[auth]
+type = "api_key"
+env = ["FIREWORKS_API_KEY"]
+key_url = "https://app.fireworks.ai/settings/users/api-keys"
+
+[models]
+list_path = "/models"

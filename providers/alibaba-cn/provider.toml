@@ -1,0 +1,29 @@
+name = "Alibaba Cloud Model Studio (Qwen, China)"
+kind = "cloud"
+search = ["dashscope", "tongyi", "aliyun", "bailian", "通义千问", "阿里云", "百炼"]
+website = "https://www.aliyun.com/product/bailian"
+docs = "https://help.aliyun.com/zh/model-studio/base-url"
+format = "openai_chat"
+base_url = "https://{workspace_id}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://bailian.console.aliyun.com/cn-beijing/settings/api-key"
+
+[variables.workspace_id]
+prompt = "Workspace ID"
+
+[models]
+list_path = "/models"
+
+[[models.known]]
+id = "qwen4-max"
+
+[[models.known]]
+id = "qwen3.8-max"
+
+[[models.known]]
+id = "qwen3.8-flash"
+
+[[models.known]]
+id = "qwen3.7-plus"

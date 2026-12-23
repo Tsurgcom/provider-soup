@@ -1,0 +1,14 @@
+name = "Helicone AI Gateway"
+kind = "gateway"
+website = "https://www.helicone.ai"
+docs = "https://docs.helicone.ai/gateway/overview"
+format = "openai_chat"
+base_url = "https://ai-gateway.helicone.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["HELICONE_API_KEY"]
+key_url = "https://us.helicone.ai/settings/api-keys"
+
+[models]
+list_path = "/models"

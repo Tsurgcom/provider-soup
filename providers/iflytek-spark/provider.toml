@@ -1,0 +1,38 @@
+name = "iFlytek Spark"
+kind = "cloud"
+search = ["xunfei", "xinghuo", "科大讯飞", "讯飞星火"]
+website = "https://xinghuo.xfyun.cn"
+docs = "https://www.xfyun.cn/doc/spark/HTTP%E8%B0%83%E7%94%A8%E6%96%87%E6%A1%A3.html"
+format = "openai_chat"
+base_url = "https://spark-api-open.xf-yun.com/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://console.xfyun.cn/services/cbm"
+
+[[models.known]]
+id = "4.0Ultra"
+max_output_tokens = 32768
+
+[[models.known]]
+id = "max-32k"
+max_output_tokens = 32768
+
+[[models.known]]
+id = "generalv3.5"
+max_output_tokens = 8192
+
+[[models.known]]
+id = "pro-128k"
+max_output_tokens = 32768
+
+[[models.known]]
+id = "generalv3"
+max_output_tokens = 8192
+
+[[models.known]]
+id = "lite"
+max_output_tokens = 4096
+
+[request]
+rename = { max_completion_tokens = "max_tokens" }

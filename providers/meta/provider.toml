@@ -1,0 +1,15 @@
+name = "Meta Model API"
+kind = "cloud"
+search = ["muse", "llama", "facebook"]
+website = "https://dev.meta.ai"
+docs = "https://dev.meta.ai/docs/overview"
+format = "openai_responses"
+base_url = "https://api.meta.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["MODEL_API_KEY"]
+key_url = "https://dev.meta.ai/api-keys"
+
+[models]
+list_path = "/models"

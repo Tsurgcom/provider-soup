@@ -1,0 +1,15 @@
+name = "Liquid AI"
+kind = "cloud"
+search = ["lfm"]
+website = "https://www.liquid.ai"
+docs = "https://docs.liquid.ai/api/quickstart"
+format = "openai_chat"
+base_url = "https://api.liquid.ai/openai/v1"
+
+[auth]
+type = "api_key"
+env = ["LIQUID_API_KEY"]
+key_url = "https://console.liquid.ai/dashboard/api-keys"
+
+[models]
+list_path = "/models"

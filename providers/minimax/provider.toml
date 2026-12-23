@@ -1,0 +1,20 @@
+name = "MiniMax"
+kind = "cloud"
+search = ["hailuo", "abab", "海螺", "稀宇"]
+website = "https://www.minimax.io"
+docs = "https://platform.minimax.io/docs/api-reference/text-chat-anthropic"
+format = "anthropic_messages"
+base_url = "https://api.minimax.io/anthropic/v1"
+
+[auth]
+type = "api_key"
+header = "x-api-key"
+prefix = ""
+env = ["MINIMAX_API_KEY"]
+key_url = "https://platform.minimax.io/user-center/basic-information/interface-key"
+
+[headers]
+anthropic-version = "2023-06-01"
+
+[models]
+list_path = "/models"

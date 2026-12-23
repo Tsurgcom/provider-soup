@@ -1,0 +1,14 @@
+name = "FriendliAI"
+kind = "cloud"
+website = "https://friendli.ai"
+docs = "https://friendli.ai/docs/guides/model-apis/quickstart"
+format = "openai_chat"
+base_url = "https://api.friendli.ai/serverless/v1"
+
+[auth]
+type = "api_key"
+env = ["FRIENDLIAI_API_KEY"]
+key_url = "https://friendli.ai/suite/~/setting/keys"
+
+[models]
+list_path = "/models"

@@ -1,0 +1,14 @@
+name = "Parasail"
+kind = "cloud"
+website = "https://www.parasail.io"
+docs = "https://docs.parasail.io/parasail-docs/api-reference/chat-completions"
+format = "openai_chat"
+base_url = "https://api.parasail.io/v1"
+
+[auth]
+type = "api_key"
+env = ["PARASAIL_API_KEY"]
+key_url = "https://platform.parasail.io/api-keys"
+
+[models]
+list_path = "/models"

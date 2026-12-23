@@ -1,0 +1,32 @@
+name = "Zhipu AI (Z.ai, China)"
+kind = "cloud"
+search = ["glm", "chatglm", "bigmodel", "zai", "智谱"]
+website = "https://bigmodel.cn"
+docs = "https://docs.bigmodel.cn/cn/guide/develop/openai/introduction"
+format = "openai_chat"
+base_url = "https://open.bigmodel.cn/api/paas/v4"
+
+[auth]
+type = "api_key"
+key_url = "https://bigmodel.cn/usercenter/proj-mgmt/apikeys"
+
+[models]
+list_path = "/models"
+
+[[models.known]]
+id = "glm-5.4"
+
+[[models.known]]
+id = "glm-5.3"
+
+[[models.known]]
+id = "glm-5.3-flash"
+
+[[models.known]]
+id = "glm-5.3-flashx"
+
+[[models.known]]
+id = "glm-5.2"
+
+[request]
+rename = { max_completion_tokens = "max_tokens" }

@@ -1,0 +1,15 @@
+name = "NVIDIA NIM"
+kind = "cloud"
+search = ["nemotron"]
+website = "https://build.nvidia.com"
+docs = "https://docs.api.nvidia.com/nim/reference/llm-apis"
+format = "openai_chat"
+base_url = "https://integrate.api.nvidia.com/v1"
+
+[auth]
+type = "api_key"
+env = ["NVIDIA_API_KEY"]
+key_url = "https://build.nvidia.com/explore/discover"
+
+[models]
+list_path = "/models"

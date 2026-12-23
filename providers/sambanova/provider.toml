@@ -1,0 +1,17 @@
+name = "SambaNova"
+kind = "cloud"
+search = ["sambacloud"]
+website = "https://sambanova.ai"
+docs = "https://docs.sambanova.ai/docs/en/features/openai-compatibility"
+format = "openai_chat"
+base_url = "https://api.sambanova.ai/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://cloud.sambanova.ai/apis"
+
+[models]
+list_path = "/models"
+
+[request]
+drop = ["presence_penalty", "frequency_penalty"]

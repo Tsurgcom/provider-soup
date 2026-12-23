@@ -1,0 +1,19 @@
+name = "llama.cpp server"
+kind = "local"
+search = ["llama-server", "llamacpp", "ggml"]
+website = "https://github.com/ggml-org/llama.cpp"
+docs = "https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md"
+format = "openai_chat"
+base_url = "{address}/v1"
+
+[auth]
+type = "api_key"
+env = ["LLAMA_API_KEY"]
+optional = true
+
+[variables.address]
+prompt = "Server address"
+default = "http://127.0.0.1:9931"
+
+[models]
+list_path = "/models"

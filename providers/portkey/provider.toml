@@ -1,0 +1,17 @@
+name = "Portkey"
+kind = "gateway"
+search = ["Prisma AIRS", "Palo Alto Networks"]
+website = "https://portkey.ai"
+docs = "https://portkey.ai/docs/api-reference/inference-api/authentication"
+format = "openai_chat"
+base_url = "https://api.portkey.ai/v1"
+
+[auth]
+type = "api_key"
+header = "x-portkey-api-key"
+prefix = ""
+env = ["PORTKEY_API_KEY"]
+key_url = "https://app.portkey.ai/login"
+
+[models]
+list_path = "/models"

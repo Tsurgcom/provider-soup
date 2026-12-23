@@ -1,0 +1,13 @@
+name = "Nscale"
+kind = "cloud"
+website = "https://www.nscale.com"
+docs = "https://docs.nscale.com/docs/use-cases/chat"
+format = "openai_chat"
+base_url = "https://inference.api.nscale.com/v1"
+
+[auth]
+type = "api_key"
+env = ["NSCALE_SERVICE_TOKEN"]
+
+[models]
+list_path = "/models"

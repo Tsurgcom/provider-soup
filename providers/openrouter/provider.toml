@@ -1,0 +1,15 @@
+name = "OpenRouter"
+kind = "gateway"
+search = ["open router"]
+website = "https://openrouter.ai"
+docs = "https://openrouter.ai/docs/api_reference/overview"
+format = "openai_chat"
+base_url = "https://openrouter.ai/api/v1"
+
+[auth]
+type = "api_key"
+env = ["OPENROUTER_API_KEY"]
+key_url = "https://openrouter.ai/settings/keys"
+
+[models]
+list_path = "/models"

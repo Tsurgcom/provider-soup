@@ -1,0 +1,15 @@
+name = "OVHcloud AI Endpoints"
+kind = "cloud"
+website = "https://www.ovhcloud.com/en/public-cloud/ai-endpoints/"
+docs = "https://docs.ovhcloud.com/en/guides/public-cloud/ai-machine-learning/ai-endpoints-capabilities"
+format = "openai_chat"
+base_url = "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1"
+
+[auth]
+type = "api_key"
+env = ["OVH_AI_ENDPOINTS_ACCESS_TOKEN"]
+key_url = "https://console.eu.ovhcloud.com/#/public-cloud/create-ai-endpoints"
+optional = true
+
+[models]
+list_path = "/models"

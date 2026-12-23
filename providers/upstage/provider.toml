@@ -1,0 +1,15 @@
+name = "Upstage"
+kind = "cloud"
+search = ["solar"]
+website = "https://www.upstage.ai"
+docs = "https://console.upstage.ai/docs/capabilities/generate/chat"
+format = "openai_chat"
+base_url = "https://api.upstage.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["UPSTAGE_API_KEY"]
+key_url = "https://console.upstage.ai/api-keys"
+
+[models]
+list_path = "/models"

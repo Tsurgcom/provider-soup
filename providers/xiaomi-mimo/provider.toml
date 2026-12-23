@@ -1,0 +1,15 @@
+name = "Xiaomi MiMo"
+kind = "cloud"
+search = ["小米"]
+website = "https://mimo.mi.com"
+docs = "https://mimo.mi.com/docs/en-US/api/chat/openai-api-post"
+format = "openai_chat"
+base_url = "https://api.xiaomimimo.com/v1"
+
+[auth]
+type = "api_key"
+env = ["MIMO_API_KEY"]
+key_url = "https://mimo.mi.com/platform/console/api-keys"
+
+[models]
+list_path = "/models"

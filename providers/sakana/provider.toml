@@ -1,0 +1,15 @@
+name = "Sakana AI"
+kind = "cloud"
+search = ["fugu", "namazu"]
+website = "https://sakana.ai"
+docs = "https://console.sakana.ai/models"
+format = "openai_responses"
+base_url = "https://api.sakana.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["SAKANA_API_KEY"]
+key_url = "https://console.sakana.ai/api-keys"
+
+[models]
+list_path = "/models"

@@ -1,0 +1,14 @@
+name = "Novita AI"
+kind = "cloud"
+website = "https://novita.ai"
+docs = "https://docs.novita.ai/guides/llm-api"
+format = "openai_chat"
+base_url = "https://api.novita.ai/openai/v1"
+
+[auth]
+type = "api_key"
+env = ["NOVITA_API_KEY"]
+key_url = "https://novita.ai/settings/key-management"
+
+[models]
+list_path = "/models"

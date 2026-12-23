@@ -1,0 +1,15 @@
+name = "AI/ML API"
+kind = "gateway"
+search = ["AI ML API"]
+website = "https://aimlapi.com"
+docs = "https://docs.aimlapi.com/quickstart/simple-model"
+format = "openai_chat"
+base_url = "https://api.aimlapi.com/v1"
+
+[auth]
+type = "api_key"
+env = ["AIMLAPI_KEY"]
+key_url = "https://aimlapi.com/app/keys"
+
+[models]
+list_path = "/models"

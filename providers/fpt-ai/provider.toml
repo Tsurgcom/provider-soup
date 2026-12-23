@@ -1,0 +1,14 @@
+name = "FPT AI Inference"
+kind = "cloud"
+search = ["fptcloud", "fpt cloud", "ai marketplace"]
+website = "https://marketplace.fptcloud.com/en"
+docs = "https://ai-docs.fptcloud.com/fpt-ai-inference/fpt-ai-inference/intergration/how-to-use-openclaw-with-fpt-ai-inference"
+format = "openai_chat"
+base_url = "https://mkp-api.fptcloud.com/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://marketplace.fptcloud.com/en/my-account"
+
+[models]
+list_path = "/models"

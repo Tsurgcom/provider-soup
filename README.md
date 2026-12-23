@@ -1,0 +1,149 @@
+# provider-soup
+
+provider-soup runs on your computer and gives your apps one address for every model provider you use. An app asks for `provider/model` in the API format it already speaks, and gets the answer in that format.
+
+## Install
+
+You need Linux or macOS and a current Rust toolchain. In this folder:
+
+```sh
+cargo install --locked --path .
+```
+
+## Quick start
+
+Connect a provider. Without a name, `connect` shows a list to choose from.
+
+```sh
+provider-soup connect openai
+```
+
+It says where to create a key, reads the key without showing it, and checks it by asking for the provider's list of models, which costs nothing. Then start the server and see what you can use:
+
+```sh
+provider-soup start
+provider-soup models
+```
+
+The API is at `http://127.0.0.1:8790/v1`. Open <http://127.0.0.1:8790/> for a page with your providers, their models and an example.
+
+| Command | What it does |
+| --- | --- |
+| `provider-soup providers` | Lists every provider and whether it is connected |
+| `provider-soup connect [PROVIDER]` | Saves a provider's key |
+| `provider-soup disconnect PROVIDER` | Forgets it |
+| `provider-soup models` | Lists the models of the connected providers |
+| `provider-soup start`, `stop` | Runs it in the background, and stops it |
+| `provider-soup serve` | Runs it in this terminal |
+| `provider-soup status` | Shows whether it is running, what is connected and what is wrong |
+
+`connect` and `disconnect` also take a provider's name. `stop` and `status` find every server that uses the same settings folder, including ones started with `serve`. `start` and `serve` take `--port N`. `providers`, `models` and `status` take `--json`. Commands exit with 0 for success, 1 for failure, 2 for wrong usage and 130 when you cancel.
+
+In a script, send the key on standard input:
+
+```sh
+provider-soup connect openai < key.txt
+```
+
+Some providers also need a value such as a server address. Give it with `--set`:
+
+```sh
+provider-soup connect ollama --set address=http://127.0.0.1:11434
+```
+
+A built-in provider that needs a key also counts as connected when its usual environment variable, such as `OPENAI_API_KEY`, is set where provider-soup runs. `status` names the variable.
+
+## Connect an app
+
+Set the app's base URL. If it insists on a key, type anything: provider-soup ignores it and uses the one you saved.
+
+| The app speaks | Base URL |
+| --- | --- |
+| OpenAI Chat Completions or Responses | `http://127.0.0.1:8790/v1` |
+| Anthropic Messages | `http://127.0.0.1:8790` |
+| Google Gemini | `http://127.0.0.1:8790` |
+
+Any format reaches any provider. Replace the model with one from `provider-soup models`.
+
+Chat Completions:
+
+```sh
+curl http://127.0.0.1:8790/v1/chat/completions \
+  -H 'content-type: application/json' \
+  -d '{"model": "openai/gpt-5-mini", "messages": [{"role": "user", "content": "Hello"}]}'
+```
+
+Responses:
+
+```sh
+curl http://127.0.0.1:8790/v1/responses \
+  -H 'content-type: application/json' \
+  -d '{"model": "openai/gpt-5-mini", "input": "Hello"}'
+```
+
+Messages:
+
+```sh
+curl http://127.0.0.1:8790/v1/messages \
+  -H 'content-type: application/json' \
+  -d '{"model": "openai/gpt-5-mini", "max_tokens": 1024, "messages": [{"role": "user", "content": "Hello"}]}'
+```
+
+Gemini:
+
+```sh
+curl http://127.0.0.1:8790/v1beta/models/openai/gpt-5-mini:generateContent \
+  -H 'content-type: application/json' \
+  -d '{"contents": [{"role": "user", "parts": [{"text": "Hello"}]}]}'
+```
+
+`GET /v1/models` lists the models. The provider's name can be left out when only one connected provider has the model.
+
+## Aliases and fallbacks
+
+Name your own models in `~/.config/provider-soup/config.toml`:
+
+```toml
+[aliases]
+smart = "anthropic/claude-sonnet-4-5"
+fast = ["groq/openai/gpt-oss-20b", "cerebras/gpt-oss-120b"]
+```
+
+Apps can then ask for `smart` or `fast`. With a list, the next model is tried when a provider cannot be reached, is overloaded or limits your requests. A refusal such as a wrong key or an invalid request is returned at once. Providers you have not connected are skipped. Changes apply to the next request.
+
+## Add a provider
+
+Each provider is one file, `~/.config/provider-soup/providers/<id>/provider.toml`. This one describes a server on your own machine:
+
+```toml
+name = "My server"
+kind = "local"
+website = "https://example.com"
+docs = "https://example.com/docs"
+format = "openai_chat"
+base_url = "http://127.0.0.1:9000/v1"
+
+[auth]
+type = "api_key"
+env = ["MY_SERVER_KEY"]
+optional = true
+
+[models]
+list_path = "/models"
+```
+
+Save it as `my-server/provider.toml`, run `provider-soup connect my-server`, and restart provider-soup with `stop` and `start`. Leave out `optional = true` when the server always needs a key.
+
+`connect` shows the address your key will be sent to before it asks for the key. A file with the ID of a built-in provider replaces it, and `connect` says so. Your own providers are marked `custom` in `providers`, `status` and the web page, and are used only after you connect them, even when their environment variable is set. If you later change the address in the file, connect the provider again: the saved key is not sent to the new address.
+
+A file that cannot be used is left out, with a warning that says why. `format` is `openai_chat`, `openai_responses`, `anthropic_messages` or `gemini`. [`src/config.rs`](src/config.rs) describes every field, and [`providers/`](providers/) has the built-in files to copy from.
+
+## Security
+
+- It listens only on `127.0.0.1`. Every program on your computer can use it, and so spend with your keys: it does not ask apps for a password.
+- Keys are saved as plain text in `~/.config/provider-soup/credentials.toml`, which only your user can read. They are sent only to their own provider, and are left out of pages, logs and errors.
+- A provider file decides where your key and your requests go. Read a file from someone else before you use it, above all its `base_url`, and check the address `connect` shows. A saved key is used only for the address it was given for.
+- Web pages cannot use the API, and requests by an unknown host name are refused. If you reach it by another name, for example through your own reverse proxy, add the name to `config.toml` above any `[section]`: `hosts = ["soup.lan"]`.
+- Set `PROVIDER_SOUP_HOME` to keep the settings in another folder.
+
+[DEVELOPING.md](DEVELOPING.md) explains how it is built.

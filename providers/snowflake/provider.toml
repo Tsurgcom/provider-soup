@@ -1,0 +1,55 @@
+name = "Snowflake Cortex"
+kind = "cloud"
+search = ["arctic"]
+website = "https://www.snowflake.com"
+docs = "https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-rest-api"
+format = "openai_chat"
+base_url = "https://{account}.snowflakecomputing.com/api/v2/cortex/v1"
+
+[auth]
+type = "api_key"
+env = ["SNOWFLAKE_PAT"]
+key_url = "https://app.snowflake.com"
+
+[variables.account]
+prompt = "Snowflake account identifier"
+
+[models]
+known = [
+    { id = "claude-opus-5-5" },
+    { id = "claude-sonnet-5-5" },
+    { id = "claude-haiku-5-5" },
+    { id = "claude-opus-5" },
+    { id = "claude-sonnet-5" },
+    { id = "claude-opus-4-8" },
+    { id = "claude-opus-4-7" },
+    { id = "claude-opus-4-6" },
+    { id = "claude-sonnet-4-6" },
+    { id = "claude-opus-4-5" },
+    { id = "claude-sonnet-4-5" },
+    { id = "claude-haiku-4-5" },
+    { id = "openai-gpt-6.2-astra" },
+    { id = "openai-gpt-6.2-sol" },
+    { id = "openai-gpt-6.1-sol" },
+    { id = "openai-gpt-6.1-terra" },
+    { id = "openai-gpt-6-astra" },
+    { id = "openai-gpt-6-sol" },
+    { id = "openai-gpt-6-luna" },
+    { id = "openai-gpt-5.6-sol" },
+    { id = "openai-gpt-5.6-terra" },
+    { id = "openai-gpt-5.6-luna" },
+    { id = "openai-gpt-5.4" },
+    { id = "openai-gpt-5.2" },
+    { id = "openai-gpt-5.1" },
+    { id = "openai-gpt-5" },
+    { id = "openai-gpt-5-mini" },
+    { id = "openai-gpt-5-nano" },
+    { id = "grok-4.7" },
+    { id = "llama3.1-8b" },
+]
+
+[request]
+drop = ["audio"]
+
+[request.rename]
+max_tokens = "max_completion_tokens"

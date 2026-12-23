@@ -1,0 +1,17 @@
+name = "InternLM (Intern)"
+kind = "cloud"
+search = ["shanghai ai lab", "puyu", "书生", "浦语"]
+website = "https://internlm.intern-ai.org.cn"
+docs = "https://internlm.intern-ai.org.cn/doc/docs/Chat"
+format = "openai_chat"
+base_url = "https://chat.intern-ai.org.cn/api/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://internlm.intern-ai.org.cn/api/tokens"
+
+[models]
+list_path = "/models"
+
+[request]
+rename = { max_completion_tokens = "max_tokens" }

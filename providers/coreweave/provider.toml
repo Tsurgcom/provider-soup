@@ -1,0 +1,14 @@
+name = "CoreWeave Serverless Inference"
+kind = "cloud"
+search = ["wandb", "weights & biases"]
+website = "https://www.coreweave.com"
+docs = "https://docs.coreweave.com/products/inference/serverless/api-reference"
+format = "openai_chat"
+base_url = "https://api.inference.wandb.ai/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://forge.coreweave.com/settings"
+
+[models]
+list_path = "/models"

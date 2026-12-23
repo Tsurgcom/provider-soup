@@ -1,0 +1,14 @@
+name = "Requesty"
+kind = "gateway"
+website = "https://www.requesty.ai"
+docs = "https://docs.requesty.ai/quickstart"
+format = "openai_chat"
+base_url = "https://router.requesty.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["REQUESTY_API_KEY"]
+key_url = "https://app.requesty.ai/api-keys"
+
+[models]
+list_path = "/models"

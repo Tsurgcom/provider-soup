@@ -1,0 +1,13 @@
+name = "SCX.ai"
+kind = "cloud"
+search = ["southern cross ai", "southerncrossai"]
+website = "https://scx.ai"
+docs = "https://platform.scx.ai/docs/guides/openai-compatibility"
+format = "openai_chat"
+base_url = "https://api.scx.ai/v1"
+
+[auth]
+type = "api_key"
+
+[models]
+list_path = "/models"

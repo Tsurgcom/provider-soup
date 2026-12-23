@@ -1,0 +1,23 @@
+name = "JD Cloud (JoyAI)"
+kind = "cloud"
+search = ["jingdong", "joybuilder", "京东云"]
+website = "https://www.jdcloud.com"
+docs = "https://docs.jdcloud.com/cn/jdaip/chat"
+format = "openai_chat"
+base_url = "https://modelservice.jdcloud.com/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://joybuilder-console.jdcloud.com/system/api-key/list"
+
+[models]
+list_path = "/models"
+
+[[models.known]]
+id = "JoyAI-LLM-1.3T"
+
+[[models.known]]
+id = "JoyAI-LLM-Flash"
+
+[request]
+rename = { max_completion_tokens = "max_tokens" }

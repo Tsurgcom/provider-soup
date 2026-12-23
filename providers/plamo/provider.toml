@@ -1,0 +1,25 @@
+name = "Preferred Networks PLaMo"
+kind = "cloud"
+search = ["pfn", "プリファードネットワークス"]
+website = "https://plamo.preferredai.jp"
+docs = "https://docs.plamo.preferredai.jp/en/api"
+format = "openai_chat"
+base_url = "https://api.platform.preferredai.jp/v1"
+
+[auth]
+type = "api_key"
+env = ["PLAMO_API_KEY"]
+key_url = "https://console.platform.preferredai.jp"
+
+[models]
+list_path = "/models"
+
+[[models.known]]
+id = "plamo-3.1-prime"
+context_window = 262144
+max_output_tokens = 20480
+
+[[models.known]]
+id = "plamo-3.0-fin-beta"
+context_window = 256000
+max_output_tokens = 20480

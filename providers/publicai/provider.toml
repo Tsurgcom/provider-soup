@@ -1,0 +1,16 @@
+name = "Public AI"
+kind = "cloud"
+website = "https://publicai.co"
+docs = "https://platform.publicai.co/docs"
+format = "openai_chat"
+base_url = "https://api.publicai.co/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://platform.publicai.co/settings/api-keys"
+
+[headers]
+User-Agent = "provider-soup"
+
+[models]
+list_path = "/models"

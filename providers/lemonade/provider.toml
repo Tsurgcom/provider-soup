@@ -1,0 +1,19 @@
+name = "Lemonade Server"
+kind = "local"
+search = ["AMD", "Ryzen AI"]
+website = "https://lemonade-server.ai"
+docs = "https://lemonade-server.ai/docs/api/openai/"
+format = "openai_chat"
+base_url = "{address}/v1"
+
+[auth]
+type = "api_key"
+env = ["LEMONADE_API_KEY"]
+optional = true
+
+[variables.address]
+prompt = "Server address"
+default = "http://127.0.0.1:13305"
+
+[models]
+list_path = "/models"

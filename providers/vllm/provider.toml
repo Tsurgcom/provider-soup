@@ -1,0 +1,18 @@
+name = "vLLM"
+kind = "local"
+website = "https://vllm.ai"
+docs = "https://docs.vllm.ai/en/latest/serving/online_serving/index.html"
+format = "openai_chat"
+base_url = "{address}/v1"
+
+[auth]
+type = "api_key"
+env = ["VLLM_API_KEY"]
+optional = true
+
+[variables.address]
+prompt = "Server address"
+default = "http://127.0.0.1:8000"
+
+[models]
+list_path = "/models"

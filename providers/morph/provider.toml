@@ -1,0 +1,15 @@
+name = "Morph"
+kind = "cloud"
+search = ["warpgrep", "fast apply"]
+website = "https://www.morphllm.com"
+docs = "https://docs.morphllm.com/general-inference"
+format = "openai_chat"
+base_url = "https://api.morphllm.com/v1"
+
+[auth]
+type = "api_key"
+env = ["MORPH_API_KEY"]
+key_url = "https://www.morphllm.com/dashboard/api-keys"
+
+[models]
+list_path = "/models"

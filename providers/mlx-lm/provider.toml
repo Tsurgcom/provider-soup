@@ -1,0 +1,17 @@
+name = "MLX LM"
+kind = "local"
+search = ["Apple", "mlx_lm"]
+website = "https://github.com/ml-explore/mlx-lm"
+docs = "https://github.com/ml-explore/mlx-lm/blob/main/mlx_lm/SERVER.md"
+format = "openai_chat"
+base_url = "{address}/v1"
+
+[auth]
+type = "none"
+
+[variables.address]
+prompt = "Server address"
+default = "http://127.0.0.1:8080"
+
+[models]
+list_path = "/models"

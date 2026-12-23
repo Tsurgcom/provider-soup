@@ -1,0 +1,20 @@
+name = "Anthropic"
+kind = "cloud"
+search = ["claude"]
+website = "https://www.anthropic.com"
+docs = "https://docs.anthropic.com/en/api/messages"
+format = "anthropic_messages"
+base_url = "https://api.anthropic.com/v1"
+
+[auth]
+type = "api_key"
+header = "x-api-key"
+prefix = ""
+env = ["ANTHROPIC_API_KEY"]
+key_url = "https://console.anthropic.com/settings/keys"
+
+[headers]
+anthropic-version = "2023-06-01"
+
+[models]
+list_path = "/models"

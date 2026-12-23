@@ -1,0 +1,17 @@
+name = "mistral.rs"
+kind = "local"
+search = ["mistralrs"]
+website = "https://github.com/EricLBuehler/mistral.rs"
+docs = "https://docs.mistralrs.dev/reference/http-api/"
+format = "openai_chat"
+base_url = "{address}/v1"
+
+[auth]
+type = "none"
+
+[variables.address]
+prompt = "Server address"
+default = "http://127.0.0.1:1234"
+
+[models]
+list_path = "/models"

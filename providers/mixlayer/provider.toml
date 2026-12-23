@@ -1,0 +1,14 @@
+name = "Mixlayer"
+kind = "cloud"
+website = "https://mixlayer.com"
+docs = "https://docs.mixlayer.com/quickstart"
+format = "openai_chat"
+base_url = "https://mixlayer.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["MIXLAYER_API_KEY"]
+key_url = "https://console.mixlayer.com/app/api-keys"
+
+[models]
+list_path = "/models"

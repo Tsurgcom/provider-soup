@@ -1,0 +1,14 @@
+name = "Infini-AI GenStudio"
+kind = "cloud"
+search = ["infinigence", "无问芯穹"]
+website = "https://cloud.infini-ai.com"
+docs = "https://docs.infini-ai.com/_copy/support/faq/104-api-base-url.md"
+format = "openai_chat"
+base_url = "https://cloud.infini-ai.com/maas/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://cloud.infini-ai.com/iam/secret/key"
+
+[models]
+list_path = "/models"

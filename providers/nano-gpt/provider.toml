@@ -1,0 +1,14 @@
+name = "NanoGPT"
+kind = "gateway"
+website = "https://nano-gpt.com"
+docs = "https://docs.nano-gpt.com/introduction"
+format = "openai_chat"
+base_url = "https://api.nano-gpt.com/api/v1"
+
+[auth]
+type = "api_key"
+env = ["NANOGPT_API_KEY"]
+key_url = "https://nano-gpt.com/api"
+
+[models]
+list_path = "/models"

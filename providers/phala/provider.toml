@@ -1,0 +1,14 @@
+name = "Phala Private AI"
+kind = "cloud"
+website = "https://phala.com"
+docs = "https://docs.phala.com/phala-cloud/confidential-ai/confidential-model/confidential-ai-api"
+format = "openai_chat"
+base_url = "https://inference.phala.com/v1"
+
+[auth]
+type = "api_key"
+env = ["PHALA_AI_API_KEY"]
+key_url = "https://cloud.phala.com/dashboard"
+
+[models]
+list_path = "/models"

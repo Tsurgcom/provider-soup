@@ -1,0 +1,23 @@
+name = "ILMU (YTL AI Labs)"
+kind = "cloud"
+search = ["malaysia"]
+website = "https://ilmu.ai"
+docs = "https://docs.ilmu.ai/docs/getting-started/overview"
+format = "openai_chat"
+base_url = "https://api.ilmu.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["ILMU_API_KEY"]
+key_url = "https://console.ilmu.ai/dashboard/keys"
+
+[models]
+list_path = "/models"
+
+[[models.known]]
+id = "ilmu-v3.1"
+context_window = 200000
+
+[[models.known]]
+id = "ilmu-mini-v3.3"
+context_window = 200000

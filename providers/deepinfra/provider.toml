@@ -1,0 +1,14 @@
+name = "DeepInfra"
+kind = "cloud"
+website = "https://deepinfra.com"
+docs = "https://docs.deepinfra.com/chat/overview"
+format = "openai_chat"
+base_url = "https://api.deepinfra.com/v1/openai"
+
+[auth]
+type = "api_key"
+env = ["DEEPINFRA_API_KEY"]
+key_url = "https://deepinfra.com/dash/keys"
+
+[models]
+list_path = "/models"

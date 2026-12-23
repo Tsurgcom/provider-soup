@@ -1,0 +1,20 @@
+name = "Meituan LongCat"
+kind = "cloud"
+search = ["美团", "龙猫"]
+website = "https://longcat.chat"
+docs = "https://longcat.chat/platform/docs/"
+format = "openai_chat"
+base_url = "https://api.longcat.chat/openai/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://longcat.chat/platform/api_keys"
+
+[models]
+list_path = "/models"
+
+[[models.known]]
+id = "LongCat-2.5"
+
+[[models.known]]
+id = "LongCat-2.6-Flash-Preview"

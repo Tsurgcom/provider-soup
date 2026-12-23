@@ -1,0 +1,24 @@
+name = "Braintrust Gateway"
+kind = "gateway"
+search = ["AI proxy"]
+website = "https://www.braintrust.dev"
+docs = "https://www.braintrust.dev/docs/deploy/gateway"
+format = "openai_chat"
+base_url = "https://gateway.braintrust.dev"
+
+[auth]
+type = "api_key"
+env = ["BRAINTRUST_API_KEY"]
+key_url = "https://www.braintrust.dev/app/~/configuration/api-keys"
+
+[[models.known]]
+id = "gpt-5-mini"
+
+[[models.known]]
+id = "claude-haiku-4-5"
+
+[[models.known]]
+id = "claude-sonnet-4-5"
+
+[[models.known]]
+id = "gemini-2.5-flash"

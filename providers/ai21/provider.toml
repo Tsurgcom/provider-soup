@@ -1,0 +1,18 @@
+name = "AI21 Labs"
+kind = "cloud"
+search = ["jamba"]
+website = "https://www.ai21.com"
+docs = "https://docs.ai21.com/reference/jamba-1-6-api-ref"
+format = "openai_chat"
+base_url = "https://api.ai21.com/studio/v1"
+
+[auth]
+type = "api_key"
+env = ["AI21_API_KEY"]
+key_url = "https://studio.ai21.com/v2"
+
+[models]
+known = [
+    { id = "jamba-large", name = "Jamba Large", context_window = 256000 },
+    { id = "jamba-mini", name = "Jamba Mini", context_window = 256000 },
+]

@@ -1,0 +1,23 @@
+name = "Cloudflare Workers AI"
+kind = "cloud"
+website = "https://developers.cloudflare.com/workers-ai/"
+docs = "https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/"
+format = "openai_chat"
+base_url = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1"
+
+[auth]
+type = "api_key"
+env = ["CLOUDFLARE_API_KEY", "CLOUDFLARE_API_TOKEN"]
+key_url = "https://dash.cloudflare.com/?to=/:account/ai/workers-ai"
+
+[variables.account_id]
+prompt = "Cloudflare account ID"
+env = ["CLOUDFLARE_ACCOUNT_ID"]
+
+[models]
+known = [
+    { id = "@cf/openai/gpt-oss-120b" },
+    { id = "@cf/openai/gpt-oss-20b" },
+    { id = "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
+    { id = "@cf/meta/llama-3.1-8b-instruct" },
+]

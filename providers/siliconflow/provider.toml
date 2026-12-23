@@ -1,0 +1,18 @@
+name = "SiliconFlow"
+kind = "cloud"
+search = ["siliconcloud", "硅基流动"]
+website = "https://www.siliconflow.com"
+docs = "https://docs.siliconflow.com/en/api-reference/chat-completions/chat-completions"
+format = "openai_chat"
+base_url = "https://api.siliconflow.com/v1"
+
+[auth]
+type = "api_key"
+env = ["SILICONFLOW_API_KEY"]
+key_url = "https://cloud.siliconflow.com/account/ak"
+
+[models]
+list_path = "/models?sub_type=chat"
+
+[request]
+rename = { max_completion_tokens = "max_tokens" }

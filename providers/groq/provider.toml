@@ -1,0 +1,17 @@
+name = "Groq"
+kind = "cloud"
+website = "https://groq.com"
+docs = "https://console.groq.com/docs/openai"
+format = "openai_chat"
+base_url = "https://api.groq.com/openai/v1"
+
+[auth]
+type = "api_key"
+env = ["GROQ_API_KEY"]
+key_url = "https://console.groq.com/keys"
+
+[models]
+list_path = "/models"
+
+[request]
+drop = ["logprobs", "logit_bias", "top_logprobs"]

@@ -1,0 +1,23 @@
+name = "Claude on Azure"
+kind = "cloud"
+search = ["microsoft", "foundry"]
+website = "https://azure.microsoft.com/products/ai-foundry"
+docs = "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-claude"
+format = "anthropic_messages"
+base_url = "https://{resource}.services.ai.azure.com/anthropic/v1"
+
+[auth]
+type = "api_key"
+header = "x-api-key"
+prefix = ""
+env = ["AZURE_API_KEY"]
+key_url = "https://ai.azure.com/"
+
+[headers]
+anthropic-version = "2023-06-01"
+
+[variables.resource]
+prompt = "Microsoft Foundry resource name"
+
+[models]
+known = [{ id = "claude-sonnet-4-6" }]

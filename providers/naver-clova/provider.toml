@@ -1,0 +1,13 @@
+name = "Naver CLOVA Studio (HyperCLOVA X)"
+kind = "cloud"
+search = ["hcx", "ncloud", "네이버", "클로바", "하이퍼클로바"]
+website = "https://www.ncloud.com/product/aiService/clovaStudio"
+docs = "https://api.ncloud-docs.com/docs/clovastudio-openaicompatibility"
+format = "openai_chat"
+base_url = "https://clovastudio.stream.ntruss.com/v1/openai"
+
+[auth]
+type = "api_key"
+
+[models]
+list_path = "/models"

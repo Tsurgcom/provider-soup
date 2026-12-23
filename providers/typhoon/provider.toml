@@ -1,0 +1,22 @@
+name = "Typhoon (SCB 10X)"
+kind = "cloud"
+search = ["opentyphoon", "scb10x"]
+website = "https://opentyphoon.ai"
+docs = "https://docs.opentyphoon.ai/en/api-reference/"
+format = "openai_chat"
+base_url = "https://api.opentyphoon.ai/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://playground.opentyphoon.ai/api-key"
+
+[[models.known]]
+id = "typhoon-v2.5-30b-a3b-instruct"
+max_output_tokens = 8192
+
+[[models.known]]
+id = "typhoon-v2.1-12b-instruct"
+max_output_tokens = 8192
+
+[request]
+rename = { max_completion_tokens = "max_tokens" }

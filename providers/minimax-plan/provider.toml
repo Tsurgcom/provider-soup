@@ -1,0 +1,22 @@
+name = "MiniMax M Plan"
+kind = "subscription"
+search = ["hailuo", "coding plan", "海螺", "稀宇"]
+website = "https://www.minimax.io"
+docs = "https://platform.minimax.io/docs/m-plan/other-tools"
+format = "anthropic_messages"
+base_url = "https://api.minimax.io/anthropic/v1"
+
+[auth]
+type = "api_key"
+header = "x-api-key"
+prefix = ""
+key_url = "https://platform.minimax.io/console/plan"
+
+[headers]
+anthropic-version = "2023-06-01"
+
+[models]
+list_path = "/models"
+
+[[models.known]]
+id = "MiniMax-M4"

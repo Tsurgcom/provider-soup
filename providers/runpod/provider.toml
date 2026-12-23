@@ -1,0 +1,18 @@
+name = "Runpod"
+kind = "cloud"
+website = "https://www.runpod.io"
+docs = "https://docs.runpod.io/model-apis/ai-coding-tools"
+format = "openai_chat"
+base_url = "https://api.runpod.ai/v2/{endpoint}/openai/v1"
+
+[auth]
+type = "api_key"
+env = ["RUNPOD_API_KEY"]
+key_url = "https://console.runpod.io/user/credentials"
+
+[variables.endpoint]
+prompt = "Endpoint, such as gpt-oss-120b or the ID of your own vLLM endpoint"
+default = "gpt-oss-120b"
+
+[models]
+list_path = "/models"

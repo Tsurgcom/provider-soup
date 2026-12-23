@@ -1,0 +1,30 @@
+name = "Sail Research"
+kind = "cloud"
+website = "https://www.sailresearch.com"
+docs = "https://docs.sailresearch.com/quickstart"
+format = "openai_chat"
+base_url = "https://api.sailresearch.com/v1"
+
+[auth]
+type = "api_key"
+env = ["SAIL_API_KEY"]
+key_url = "https://app.sailresearch.com"
+
+[models]
+list_path = "/models"
+
+[request]
+drop = [
+    "frequency_penalty",
+    "presence_penalty",
+    "logit_bias",
+    "stop",
+    "seed",
+    "top_logprobs",
+    "logprobs",
+    "verbosity",
+    "audio",
+    "modalities",
+    "prediction",
+    "web_search_options",
+]

@@ -1,0 +1,45 @@
+name = "Z.ai"
+kind = "cloud"
+search = ["glm", "zhipu", "智谱"]
+website = "https://z.ai"
+docs = "https://docs.z.ai/api-reference/introduction"
+format = "openai_chat"
+base_url = "https://api.z.ai/api/paas/v4"
+
+[auth]
+type = "api_key"
+env = ["ZAI_API_KEY"]
+key_url = "https://z.ai/manage-apikey/apikey-list"
+
+[models]
+list_path = "/models"
+
+[[models.known]]
+id = "glm-5.4"
+
+[[models.known]]
+id = "glm-5.3"
+
+[[models.known]]
+id = "glm-5.3-flash"
+
+[[models.known]]
+id = "glm-5.3-flashx"
+
+[[models.known]]
+id = "glm-5.2"
+
+[[models.known]]
+id = "glm-5.1"
+
+[[models.known]]
+id = "glm-5"
+
+[[models.known]]
+id = "glm-4.7"
+
+[[models.known]]
+id = "glm-4.6"
+
+[request]
+rename = { max_completion_tokens = "max_tokens" }

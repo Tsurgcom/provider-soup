@@ -1,0 +1,14 @@
+name = "Arcee AI"
+kind = "cloud"
+search = ["trinity"]
+website = "https://www.arcee.ai"
+docs = "https://docs.arcee.ai/api-reference/your-first-api-call"
+format = "openai_chat"
+base_url = "https://api.arcee.ai/api/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://platform.arcee.ai/api/api-keys"
+
+[models]
+list_path = "/models"

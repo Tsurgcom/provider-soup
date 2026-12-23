@@ -1,0 +1,51 @@
+name = "Sakura AI Engine"
+kind = "cloud"
+search = ["sakura internet", "さくらインターネット", "さくらのAI"]
+website = "https://www.sakura.ad.jp/aipf/ai-engine/"
+docs = "https://manual.sakura.ad.jp/cloud/ai-engine/chat-models.html"
+format = "openai_chat"
+base_url = "https://api.ai.sakura.ad.jp/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://secure.sakura.ad.jp/ai/"
+
+[models]
+list_path = "/models"
+
+[[models.known]]
+id = "gpt-oss-120b"
+context_window = 131072
+max_output_tokens = 32000
+
+[[models.known]]
+id = "llm-jp-3.1-8x13b-instruct4"
+context_window = 4096
+
+[[models.known]]
+id = "preview/GLM-5.3-Flash"
+context_window = 1048575
+max_output_tokens = 32000
+
+[[models.known]]
+id = "preview/DeepSeek-V4.1-Flash-1017"
+context_window = 1048575
+max_output_tokens = 32000
+
+[[models.known]]
+id = "preview/Kimi-K2.7-Code"
+context_window = 262144
+max_output_tokens = 32000
+
+[[models.known]]
+id = "preview/Qwen3.6-35B-A3B"
+context_window = 262144
+max_output_tokens = 32000
+
+[[models.known]]
+id = "preview/gemma-4-31B-it"
+context_window = 262144
+max_output_tokens = 32000
+
+[request]
+rename = { max_completion_tokens = "max_tokens" }

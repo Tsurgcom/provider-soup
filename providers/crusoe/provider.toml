@@ -1,0 +1,23 @@
+name = "Crusoe"
+kind = "cloud"
+website = "https://www.crusoe.ai"
+docs = "https://docs.crusoe.ai/quickstart/getting-started-with-serverless-inference"
+format = "openai_chat"
+base_url = "https://api.inference.crusoecloud.com/v1"
+
+[auth]
+type = "api_key"
+env = ["CRUSOE_API_KEY"]
+key_url = "https://console.crusoecloud.com/"
+
+[models]
+list_path = "/models"
+known = [
+    { id = "zai-org/GLM-5.4", name = "GLM-5.4", context_window = 1000000 },
+    { id = "zai-org/GLM-5.3-Flash", name = "GLM-5.3 Flash", context_window = 1000000 },
+    { id = "deepseek-ai/DeepSeek-V4.1-Flash-1214", name = "DeepSeek V4.1 Flash 1214", context_window = 1000000 },
+    { id = "deepseek-ai/DeepSeek-V4.1-Flash", name = "DeepSeek V4.1 Flash", context_window = 1000000 },
+    { id = "nvidia/nemotron-3.5-super-vl-120b-a12b", name = "Nemotron 3.5 Super VL", context_window = 1000000 },
+    { id = "qwen/Qwen3.8-27B", name = "Qwen3.8 27B", context_window = 256000 },
+    { id = "openai/gpt-oss-120b", name = "gpt-oss-120b", context_window = 128000 },
+]

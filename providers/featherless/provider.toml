@@ -1,0 +1,14 @@
+name = "Featherless AI"
+kind = "cloud"
+website = "https://featherless.ai"
+docs = "https://featherless.ai/docs/api-overview-and-common-options"
+format = "openai_chat"
+base_url = "https://api.featherless.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["FEATHERLESS_API_KEY"]
+key_url = "https://featherless.ai/account/api-keys"
+
+[models]
+list_path = "/models"

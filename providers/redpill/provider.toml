@@ -1,0 +1,14 @@
+name = "RedPill"
+kind = "gateway"
+website = "https://www.redpill.ai"
+docs = "https://docs.redpill.ai/guides/compatibility"
+format = "openai_chat"
+base_url = "https://api.redpill.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["REDPILL_AI_API_KEY"]
+key_url = "https://www.redpill.ai/keys"
+
+[models]
+list_path = "/models"

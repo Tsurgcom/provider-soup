@@ -1,0 +1,14 @@
+name = "Tencent Cloud TokenHub"
+kind = "cloud"
+search = ["hunyuan", "hy4", "腾讯", "混元"]
+website = "https://www.tencentcloud.com"
+docs = "https://www.tencentcloud.com/document/product/1300/78941"
+format = "openai_chat"
+base_url = "https://tokenhub-intl.tencentcloudmaas.com/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://console.tencentcloud.com/tokenhub/apikey"
+
+[models]
+list_path = "/models"

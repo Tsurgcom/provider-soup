@@ -1,0 +1,15 @@
+name = "Kilo AI Gateway"
+kind = "gateway"
+search = ["Kilo Code", "Anaconda"]
+website = "https://kilo.ai"
+docs = "https://kilo.ai/docs/gateway/api-reference"
+format = "openai_chat"
+base_url = "https://ai-gateway.kilo.ai/api/v1"
+
+[auth]
+type = "api_key"
+env = ["KILO_API_KEY"]
+key_url = "https://app.kilo.ai"
+
+[models]
+list_path = "/models"

@@ -1,0 +1,13 @@
+name = "AkashML"
+kind = "cloud"
+website = "https://akashml.com"
+docs = "https://akashml.com/docs/api-reference/openai/post-v1-chat-completions"
+format = "openai_chat"
+base_url = "https://api.akashml.com/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://playground.akashml.com/settings"
+
+[models]
+list_path = "/models"

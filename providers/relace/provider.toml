@@ -1,0 +1,14 @@
+name = "Relace"
+kind = "cloud"
+website = "https://relace.ai"
+docs = "https://docs.relace.ai/docs/open-models/quickstart"
+format = "openai_chat"
+base_url = "https://models.relace.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["RELACE_API_KEY"]
+key_url = "https://app.relace.ai/settings/api-keys"
+
+[models]
+list_path = "/models"

@@ -1,0 +1,17 @@
+name = "Google Gemini"
+kind = "cloud"
+search = ["ai studio", "gemma"]
+website = "https://ai.google.dev"
+docs = "https://ai.google.dev/api/generate-content"
+format = "gemini"
+base_url = "https://generativelanguage.googleapis.com/v1beta"
+
+[auth]
+type = "api_key"
+header = "x-goog-api-key"
+prefix = ""
+env = ["GOOGLE_API_KEY", "GEMINI_API_KEY"]
+key_url = "https://aistudio.google.com/apikey"
+
+[models]
+list_path = "/models?pageSize=1000"

@@ -1,0 +1,14 @@
+name = "Hyperbolic"
+kind = "cloud"
+website = "https://www.hyperbolic.ai"
+docs = "https://www.hyperbolic.ai/docs/inference/overview"
+format = "openai_chat"
+base_url = "https://api.hyperbolic.ai/inference/v1"
+
+[auth]
+type = "api_key"
+env = ["HYPERBOLIC_API_KEY"]
+key_url = "https://app.hyperbolic.ai/settings/api-keys"
+
+[models]
+list_path = "/models"

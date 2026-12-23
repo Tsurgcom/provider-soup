@@ -1,0 +1,15 @@
+//! One local API for every model provider.
+
+pub mod cli;
+pub mod config;
+pub mod credentials;
+pub mod dashboard;
+pub mod error;
+pub mod format;
+pub mod ir;
+pub mod models;
+pub mod paths;
+pub mod registry;
+pub mod router;
+pub mod server;
+pub mod upstream;

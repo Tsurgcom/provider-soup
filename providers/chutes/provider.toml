@@ -1,0 +1,15 @@
+name = "Chutes"
+kind = "gateway"
+search = ["Bittensor"]
+website = "https://chutes.ai"
+docs = "https://chutes.ai/docs/getting-started/first-api-request/"
+format = "openai_chat"
+base_url = "https://llm.chutes.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["CHUTES_API_KEY"]
+key_url = "https://chutes.ai/account/access/"
+
+[models]
+list_path = "/models"

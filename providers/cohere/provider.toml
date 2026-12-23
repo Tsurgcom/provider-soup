@@ -1,0 +1,31 @@
+name = "Cohere"
+kind = "cloud"
+search = ["command", "aya", "north"]
+website = "https://cohere.com"
+docs = "https://docs.cohere.com/docs/compatibility-api"
+format = "openai_chat"
+base_url = "https://api.cohere.com"
+path = "/compatibility/v1/chat/completions"
+
+[auth]
+type = "api_key"
+env = ["COHERE_API_KEY", "CO_API_KEY"]
+key_url = "https://dashboard.cohere.com/api-keys"
+
+[models]
+list_path = "/v1/models?endpoint=chat"
+known = [{ id = "command-a-plus-05-2026" }]
+
+[request]
+drop = [
+    "store",
+    "metadata",
+    "logit_bias",
+    "top_logprobs",
+    "n",
+    "modalities",
+    "prediction",
+    "audio",
+    "service_tier",
+    "parallel_tool_calls",
+]

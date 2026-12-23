@@ -1,0 +1,15 @@
+name = "Hugging Face Inference Providers"
+kind = "gateway"
+search = ["HF"]
+website = "https://huggingface.co"
+docs = "https://huggingface.co/docs/inference-providers/index"
+format = "openai_chat"
+base_url = "https://router.huggingface.co/v1"
+
+[auth]
+type = "api_key"
+env = ["HF_TOKEN"]
+key_url = "https://huggingface.co/settings/tokens"
+
+[models]
+list_path = "/models"

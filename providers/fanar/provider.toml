@@ -1,0 +1,17 @@
+name = "Fanar"
+kind = "cloud"
+search = ["qcri", "hbku", "qatar", "فنار"]
+website = "https://fanar.qa"
+docs = "https://api.fanar.qa/docs"
+format = "openai_chat"
+base_url = "https://api.fanar.qa/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://api.fanar.qa/request"
+
+[models]
+list_path = "/models"
+
+[request]
+rename = { max_completion_tokens = "max_tokens" }

@@ -1,0 +1,15 @@
+name = "Moonshot AI (Kimi)"
+kind = "cloud"
+search = ["k3", "月之暗面"]
+website = "https://www.moonshot.ai"
+docs = "https://platform.kimi.ai/docs/api/overview"
+format = "openai_chat"
+base_url = "https://api.moonshot.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["MOONSHOT_API_KEY"]
+key_url = "https://platform.kimi.ai/console/api-keys"
+
+[models]
+list_path = "/models"

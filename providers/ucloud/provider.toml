@@ -1,0 +1,14 @@
+name = "UCloud ModelVerse"
+kind = "cloud"
+search = ["umodelverse", "astraflow", "优刻得"]
+website = "https://www.ucloud-global.com"
+docs = "https://www.ucloud-global.com/en/docs/modelverse/modelverse/text_api/models"
+format = "openai_chat"
+base_url = "https://api.umodelverse.ai/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://console.ucloud-global.com/modelverse/experience/api-keys"
+
+[models]
+list_path = "/models"

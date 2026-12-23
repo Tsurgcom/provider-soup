@@ -1,0 +1,13 @@
+name = "Paratera AI"
+kind = "cloud"
+search = ["并行科技", "并行智算云"]
+website = "https://ai.paratera.com"
+docs = "https://ai.paratera.com/document/llm/quickStart/useApi"
+format = "openai_chat"
+base_url = "https://llmapi.paratera.com/v1"
+
+[auth]
+type = "api_key"
+
+[models]
+list_path = "/models"

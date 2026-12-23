@@ -1,0 +1,22 @@
+name = "Oracle Generative AI"
+kind = "cloud"
+search = ["oci"]
+website = "https://www.oracle.com/artificial-intelligence/generative-ai/generative-ai-service/"
+docs = "https://docs.oracle.com/en-us/iaas/Content/generative-ai/api-keys.htm"
+format = "openai_chat"
+base_url = "https://inference.generativeai.{region}.oci.oraclecloud.com/20231130/actions/v1"
+
+[auth]
+type = "api_key"
+
+[variables.region]
+prompt = "OCI region of the API key"
+default = "us-chicago-1"
+
+[models]
+known = [
+    { id = "xai.grok-4" },
+    { id = "xai.grok-3" },
+    { id = "openai.gpt-oss-120b" },
+    { id = "meta.llama-3.3-70b-instruct" },
+]

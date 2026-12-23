@@ -1,0 +1,15 @@
+name = "Thinking Machines Tinker"
+kind = "cloud"
+search = ["inkling"]
+website = "https://thinkingmachines.ai"
+docs = "https://tinker-docs.thinkingmachines.ai/tinker/serving/quickstart/"
+format = "openai_chat"
+base_url = "https://serving.thinkingmachines.dev/prod/oai/api/v1"
+
+[auth]
+type = "api_key"
+env = ["TINKER_API_KEY"]
+key_url = "https://tinker.thinkingmachines.ai/keys"
+
+[models]
+list_path = "/models"

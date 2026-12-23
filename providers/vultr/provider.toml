@@ -1,0 +1,13 @@
+name = "Vultr Serverless Inference"
+kind = "cloud"
+website = "https://www.vultr.com"
+docs = "https://api.vultrinference.com/docs"
+format = "openai_chat"
+base_url = "https://api.vultrinference.com/v1"
+
+[auth]
+type = "api_key"
+env = ["VULTR_INFERENCE_API_KEY"]
+
+[models]
+list_path = "/models"

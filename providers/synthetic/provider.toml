@@ -1,0 +1,14 @@
+name = "Synthetic"
+kind = "cloud"
+website = "https://synthetic.new"
+docs = "https://dev.synthetic.new/docs/api/overview"
+format = "openai_chat"
+base_url = "https://api.synthetic.new/openai/v1"
+
+[auth]
+type = "api_key"
+env = ["SYNTHETIC_API_KEY"]
+key_url = "https://dev.synthetic.new/docs/api/getting-started"
+
+[models]
+list_path = "/models"

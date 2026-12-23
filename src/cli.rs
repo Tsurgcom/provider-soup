@@ -1,0 +1,1800 @@
+//! The `provider-soup` commands.
+
+use crate::config::{Auth, ConfigError, Kind, ProviderConfig, Variable};
+use crate::credentials::Credentials;
+use crate::error::Error;
+use crate::registry::Registry;
+use crate::router::settings_problem;
+use crate::server::{self, App};
+use crate::{models, paths, upstream};
+use clap::{Parser, Subcommand};
+use futures::future::join_all;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{ErrorKind, IsTerminal, Read, Seek, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ExitCode, Stdio};
+use std::time::{Duration, Instant};
+use tokio::signal::unix::{SignalKind, signal};
+
+/// The port used when none is given.
+pub const DEFAULT_PORT: u16 = 8790;
+
+const START_LOCK: &str = ".start.lock";
+const LOG_FILE: &str = "server.log";
+const UNSAVED_KEY: &str = "provider-soup-key";
+const MAX_KEY_BYTES: u64 = 64 * 1024;
+const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
+const START_TIMEOUT: Duration = Duration::from_secs(15);
+const STOP_TIMEOUT: Duration = Duration::from_secs(15);
+const POLL: Duration = Duration::from_millis(50);
+
+#[derive(Parser)]
+#[command(
+    name = "provider-soup",
+    version,
+    about = "One local API for every model provider",
+    arg_required_else_help = true
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// List every provider and whether it is connected
+    Providers {
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Connect a provider; the key is typed in or read from standard input
+    Connect {
+        /// The provider's ID or name, or nothing to choose from a list
+        provider: Option<String>,
+        /// Set one of the provider's variables instead of being asked
+        #[arg(long = "set", value_name = "NAME=VALUE")]
+        set: Vec<String>,
+        /// Save without checking the key first
+        #[arg(long)]
+        no_check: bool,
+    },
+    /// Forget a provider's key and variables
+    Disconnect {
+        /// The provider's ID or name
+        provider: String,
+    },
+    /// List the models of the connected providers
+    Models {
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run in this terminal until Ctrl-C
+    Serve {
+        /// The port to listen on
+        #[arg(long, value_name = "N", default_value_t = DEFAULT_PORT)]
+        port: u16,
+        #[arg(long, hide = true)]
+        background: bool,
+    },
+    /// Run in the background
+    Start {
+        /// The port to listen on [default: 8790]
+        #[arg(long, value_name = "N")]
+        port: Option<u16>,
+    },
+    /// Stop it, however it was started
+    Stop,
+    /// Show whether it is running and what is connected
+    Status {
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+struct Failure {
+    code: u8,
+    message: String,
+}
+
+type Outcome<T = ()> = Result<T, Failure>;
+
+fn failed(message: impl Into<String>) -> Failure {
+    Failure {
+        code: 1,
+        message: message.into(),
+    }
+}
+
+fn misused(message: impl Into<String>) -> Failure {
+    Failure {
+        code: 2,
+        message: message.into(),
+    }
+}
+
+fn cancelled() -> Failure {
+    Failure {
+        code: 130,
+        message: "Cancelled.".into(),
+    }
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        failed(error.message)
+    }
+}
+
+/// Runs one command and returns its exit code: 0 for success, 1 for failure, 2 for wrong usage
+/// and 130 when the user cancels.
+pub async fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
+    let cli = match Cli::try_parse_from(args) {
+        Ok(cli) => cli,
+        Err(error) => {
+            let _ = error.print();
+            return ExitCode::from(error.exit_code() as u8);
+        }
+    };
+    match execute(cli.command).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(failure) => {
+            let _ = writeln!(
+                std::io::stderr(),
+                "{} {}",
+                paint(std::io::stderr().is_terminal(), "31", "error:"),
+                failure.message
+            );
+            ExitCode::from(failure.code)
+        }
+    }
+}
+
+async fn execute(command: Command) -> Outcome {
+    let home = Home::open()?;
+    match command {
+        Command::Providers { json } => list_providers(&home, json),
+        Command::Connect {
+            provider,
+            set,
+            no_check,
+        } => connect(&home, provider, &set, no_check).await,
+        Command::Disconnect { provider } => disconnect(&home, &provider),
+        Command::Models { json } => list_models(&home, json).await,
+        Command::Serve { port, background } => serve(&home, port, background).await,
+        Command::Start { port } => start(&home, port).await,
+        Command::Stop => stop(&home).await,
+        Command::Status { json } => status(&home, json).await,
+    }
+}
+
+struct Home {
+    dir: PathBuf,
+}
+
+impl Home {
+    fn open() -> Outcome<Self> {
+        let dir = paths::config_dir().ok_or_else(|| {
+            failed("Set HOME or PROVIDER_SOUP_HOME to a folder for the settings.")
+        })?;
+        let dir =
+            std::path::absolute(&dir).map_err(|e| failed(format!("{}: {e}", dir.display())))?;
+        Ok(Self { dir })
+    }
+
+    fn create(&self) -> Outcome {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.dir)
+            .map_err(|e| failed(format!("Could not create {}: {e}", self.dir.display())))
+    }
+
+    fn quiet_registry(&self) -> Outcome<Registry> {
+        let mut registry = Registry::builtin().map_err(|e| failed(e.to_string()))?;
+        registry.add_dir(&self.dir.join("providers"));
+        Ok(registry)
+    }
+
+    fn registry(&self) -> Outcome<Registry> {
+        let registry = self.quiet_registry()?;
+        self.warn(&registry);
+        Ok(registry)
+    }
+
+    fn warn(&self, registry: &Registry) {
+        for problem in self.file_problems(registry) {
+            warn(&format!("{problem}\nThis provider is left out."));
+        }
+    }
+
+    fn file_problems(&self, registry: &Registry) -> Vec<String> {
+        registry
+            .problems()
+            .iter()
+            .map(|problem| self.file_problem(problem))
+            .collect()
+    }
+
+    fn file_problem(&self, problem: &ConfigError) -> String {
+        let folder = self.dir.join("providers").join(&problem.id);
+        let file = if problem.id.is_empty() {
+            folder
+        } else {
+            folder.join("provider.toml")
+        };
+        clean(&file.display().to_string()) + ": " + &clean_lines(&problem.reason)
+    }
+
+    fn credentials(&self, registry: &Registry) -> Outcome<Credentials> {
+        Ok(Credentials::open(self.dir.join("credentials.toml"))?.for_registry(registry))
+    }
+
+    fn app(&self) -> Outcome<App> {
+        let registry = self.registry()?;
+        let credentials = self.credentials(&registry)?;
+        Ok(App::new(registry, credentials))
+    }
+
+    fn state_path(&self, port: u16) -> PathBuf {
+        self.dir.join(format!("server-{port}.json"))
+    }
+
+    fn log_path(&self) -> PathBuf {
+        self.dir.join(LOG_FILE)
+    }
+}
+
+fn print(text: &str) -> Outcome {
+    let mut out = std::io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(error) if error.kind() != ErrorKind::BrokenPipe => {
+            Err(failed(format!("Could not write the output: {error}")))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn print_json(value: &impl Serialize) -> Outcome {
+    let json = serde_json::to_string_pretty(value).map_err(|e| failed(e.to_string()))?;
+    let mut text = String::with_capacity(json.len() + 1);
+    for c in json.chars() {
+        if c.is_control() && c != '\n' {
+            text.push_str(&format!("\\u{:04x}", u32::from(c)));
+        } else {
+            text.push(c);
+        }
+    }
+    text.push('\n');
+    print(&text)
+}
+
+fn warn(text: &str) {
+    let label = paint(std::io::stderr().is_terminal(), "33", "warning:");
+    say(&format!("{label} {text}"));
+}
+
+fn say(text: &str) {
+    let _ = writeln!(std::io::stderr(), "{text}");
+}
+
+fn paint(terminal: bool, code: &str, text: &str) -> String {
+    let plain = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())
+        || std::env::var_os("TERM").is_some_and(|v| v == "dumb");
+    if terminal && !plain {
+        format!("\x1b[{code}m{text}\x1b[0m")
+    } else {
+        text.into()
+    }
+}
+
+fn out(code: &str, text: &str) -> String {
+    paint(std::io::stdout().is_terminal(), code, text)
+}
+
+fn clean(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+fn clean_lines(text: &str) -> String {
+    let lines: Vec<String> = text.trim().lines().map(clean).collect();
+    lines.join("\n")
+}
+
+fn table(head: &[&str], rows: &[Vec<String>]) -> String {
+    let mut widths: Vec<usize> = head.iter().map(|h| h.chars().count()).collect();
+    for row in rows {
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(cell.chars().count());
+        }
+    }
+    let line = |cells: &[String]| {
+        let mut text = String::new();
+        for (cell, width) in cells.iter().zip(&widths) {
+            text.push_str(cell);
+            let gap = width + 2 - cell.chars().count();
+            text.extend(std::iter::repeat_n(' ', gap));
+        }
+        text.trim_end().to_owned()
+    };
+    let head: Vec<String> = head.iter().map(|h| (*h).to_owned()).collect();
+    let mut text = out("2", &line(&head));
+    text.push('\n');
+    for row in rows {
+        text.push_str(&line(row));
+        text.push('\n');
+    }
+    text
+}
+
+/// The heading a kind of provider is listed under.
+pub fn kind_title(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Cloud => "Cloud",
+        Kind::Gateway => "Gateways",
+        Kind::Local => "On your machine or network",
+        Kind::Subscription => "Subscriptions",
+    }
+}
+
+/// Every provider, grouped by kind and ordered by name.
+pub fn by_kind(registry: &Registry) -> Vec<(Kind, Vec<(&str, &ProviderConfig)>)> {
+    [Kind::Cloud, Kind::Gateway, Kind::Local, Kind::Subscription]
+        .into_iter()
+        .filter_map(|kind| {
+            let mut found: Vec<_> = registry
+                .iter()
+                .filter(|(_, config)| config.kind == kind)
+                .collect();
+            found.sort_by_key(|(_, config)| config.name.to_lowercase());
+            (!found.is_empty()).then_some((kind, found))
+        })
+        .collect()
+}
+
+fn fold(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+const EXACT: u8 = 0;
+const EXACT_WORD: u8 = 1;
+
+fn rank(id: &str, config: &ProviderConfig, query: &str) -> Option<u8> {
+    let whole = fold(query);
+    let own = [fold(id), fold(&config.name)];
+    let words: Vec<String> = config.search.iter().map(|word| fold(word)).collect();
+    let everything = format!(
+        "{} {} {} {} {:?}",
+        own.join(" "),
+        words.join(" "),
+        config.name,
+        kind_title(config.kind),
+        config.kind
+    )
+    .to_lowercase();
+    if own.contains(&whole) {
+        Some(EXACT)
+    } else if words.contains(&whole) {
+        Some(EXACT_WORD)
+    } else if own.iter().any(|text| text.starts_with(&whole)) {
+        Some(2)
+    } else if words.iter().any(|text| text.starts_with(&whole)) {
+        Some(3)
+    } else if own.iter().any(|text| text.contains(&whole)) {
+        Some(4)
+    } else {
+        query
+            .split_whitespace()
+            .map(fold)
+            .all(|word| everything.contains(&word))
+            .then_some(5)
+    }
+}
+
+/// The providers that match `query` by ID, name, search word or kind, best match first. Case,
+/// spaces and punctuation do not matter.
+pub fn search<'a>(registry: &'a Registry, query: &str) -> Vec<(&'a str, &'a ProviderConfig)> {
+    ranked(registry, query)
+        .into_iter()
+        .map(|(_, id, config)| (id, config))
+        .collect()
+}
+
+fn ranked<'a>(registry: &'a Registry, query: &str) -> Vec<(u8, &'a str, &'a ProviderConfig)> {
+    if fold(query).is_empty() {
+        return Vec::new();
+    }
+    let mut found: Vec<_> = registry
+        .iter()
+        .filter_map(|(id, config)| Some((rank(id, config, query)?, id, config)))
+        .collect();
+    found.sort_by_key(|(rank, _, config)| (*rank, config.name.to_lowercase()));
+    found
+}
+
+fn typing_errors(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut rows = vec![vec![0; b.len() + 1]; a.len() + 1];
+    for i in 0..=a.len() {
+        for j in 0..=b.len() {
+            rows[i][j] = if i == 0 || j == 0 {
+                i + j
+            } else {
+                let changed = usize::from(a[i - 1] != b[j - 1]);
+                let mut least = (rows[i - 1][j] + 1)
+                    .min(rows[i][j - 1] + 1)
+                    .min(rows[i - 1][j - 1] + changed);
+                if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                    least = least.min(rows[i - 2][j - 2] + 1);
+                }
+                least
+            };
+        }
+    }
+    rows[a.len()][b.len()]
+}
+
+fn close_ids<'a>(registry: &'a Registry, query: &str) -> Vec<&'a str> {
+    let query: String = fold(query).chars().take(64).collect();
+    let allowed = match query.chars().count() {
+        0..=2 => return Vec::new(),
+        3..=4 => 1,
+        _ => 2,
+    };
+    let mut close: Vec<_> = registry
+        .iter()
+        .filter_map(|(id, config)| {
+            let errors =
+                typing_errors(&query, &fold(id)).min(typing_errors(&query, &fold(&config.name)));
+            (errors <= allowed).then_some((errors, id))
+        })
+        .collect();
+    close.sort_unstable();
+    close.into_iter().map(|(_, id)| id).collect()
+}
+
+/// Orders text the way people do, with `model-2` before `model-10`.
+pub fn natural(a: &str, b: &str) -> Ordering {
+    let (mut left, mut right) = (a, b);
+    while !left.is_empty() && !right.is_empty() {
+        let digits = |text: &str| {
+            text.find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(text.len())
+        };
+        let (l, r) = (digits(left), digits(right));
+        let order = if l > 0 && r > 0 {
+            let number = |text: &str, end: usize| text[..end].trim_start_matches('0').to_owned();
+            let (x, y) = (number(left, l), number(right, r));
+            left = &left[l..];
+            right = &right[r..];
+            x.len().cmp(&y.len()).then_with(|| x.cmp(&y))
+        } else {
+            let (Some(x), Some(y)) = (left.chars().next(), right.chars().next()) else {
+                break;
+            };
+            left = &left[x.len_utf8()..];
+            right = &right[y.len_utf8()..];
+            x.to_lowercase().cmp(y.to_lowercase())
+        };
+        if order.is_ne() {
+            return order;
+        }
+    }
+    left.len().cmp(&right.len()).then_with(|| a.cmp(b))
+}
+
+fn counted(models: usize) -> String {
+    match models {
+        1 => "1 model".into(),
+        n => format!("{n} models"),
+    }
+}
+
+fn key_env<'a>(config: &'a ProviderConfig, key: Option<&str>) -> Option<&'a str> {
+    let (Auth::ApiKey { env, .. }, Some(key)) = (&config.auth, key) else {
+        return None;
+    };
+    env.iter()
+        .find(|name| std::env::var(name).is_ok_and(|value| value.trim() == key))
+        .map(String::as_str)
+}
+
+#[derive(Default)]
+struct Report {
+    models: BTreeMap<String, usize>,
+    failures: BTreeMap<String, String>,
+    from_server: bool,
+}
+
+impl Report {
+    async fn from_providers(app: &App) -> Self {
+        let mut report = Self::default();
+        for model in models::list(app, false).await {
+            *report.models.entry(model.provider).or_default() += 1;
+        }
+        report.add_failures(app);
+        report
+    }
+
+    async fn from_server(port: u16) -> Option<Self> {
+        let list = ask(port, "/v1/models", CHECK_TIMEOUT).await?;
+        let mut report = Self {
+            from_server: true,
+            ..Self::default()
+        };
+        let entries = |name: &str| list[name].as_array().into_iter().flatten();
+        for provider in entries("data").filter_map(|model| model["owned_by"].as_str()) {
+            *report.models.entry(provider.to_owned()).or_default() += 1;
+        }
+        for item in entries("unavailable") {
+            if let (Some(id), Some(why)) = (item["provider"].as_str(), item["message"].as_str()) {
+                report.failures.insert(id.to_owned(), why.to_owned());
+            }
+        }
+        Some(report)
+    }
+
+    fn add_failures(&mut self, app: &App) {
+        let failures = models::failures(app).into_iter();
+        self.failures
+            .extend(failures.map(|(id, error)| (id, error.message)));
+    }
+
+    fn problem(&self, app: &App, id: &str, config: &ProviderConfig) -> Option<String> {
+        if app.credentials.address_changed(id, config) {
+            return Some(address_changed(id));
+        }
+        if !app.credentials.is_connected(id, config) {
+            return None;
+        }
+        if let Some(why) = self.failures.get(id) {
+            return Some(clean(why));
+        }
+        let key = app.credentials.key(id, config);
+        let name = key_env(config, key.as_deref())?;
+        (self.from_server && !self.models.contains_key(id)).then(|| {
+            format!("The running server may not have {name}. Restart it where {name} is set.")
+        })
+    }
+}
+
+/// What to say about a provider whose file names another address than the one the user
+/// connected.
+pub fn address_changed(id: &str) -> String {
+    format!(
+        "Its address changed, so its key is not used. Connect it again with: provider-soup connect {id}"
+    )
+}
+
+fn list_providers(home: &Home, json: bool) -> Outcome {
+    let registry = home.registry()?;
+    let credentials = home.credentials(&registry)?;
+    let mut rows = Vec::new();
+    let mut list = Vec::new();
+    for (kind, found) in by_kind(&registry) {
+        for (id, config) in found {
+            let connected = credentials.is_connected(id, config);
+            list.push(json!({
+                "id": id,
+                "name": config.name,
+                "kind": kind,
+                "website": config.website,
+                "connected": connected,
+                "custom": registry.is_custom(id),
+            }));
+            let state = if credentials.address_changed(id, config) {
+                Some("address changed, connect again")
+            } else {
+                connected.then_some("connected")
+            };
+            let custom = registry.is_custom(id).then_some("custom");
+            let state: Vec<&str> = custom.into_iter().chain(state).collect();
+            rows.push(vec![
+                id.to_owned(),
+                clean(&config.name),
+                json!(kind).as_str().unwrap_or_default().to_owned(),
+                state.join(", "),
+            ]);
+        }
+    }
+    if json {
+        return print_json(&list);
+    }
+    print(&table(&["ID", "NAME", "KIND", "STATE"], &rows))
+}
+
+async fn list_models(home: &Home, json: bool) -> Outcome {
+    let app = home.app()?;
+    if let Some(problem) = settings_problem(&app) {
+        warn(&clean_lines(&problem.message));
+    }
+    let mut models = models::list(&app, true).await;
+    models.sort_by(|a, b| natural(&a.id, &b.id));
+    let mut report = Report::default();
+    report.add_failures(&app);
+    let mut connected = false;
+    for (id, config) in app.registry.iter() {
+        connected |= app.credentials.is_connected(id, config);
+        if let Some(problem) = report.problem(&app, id, config) {
+            warn(&format!("{} ({id}): {problem}", clean(&config.name)));
+        }
+    }
+    if json {
+        return print_json(&models);
+    }
+    if models.is_empty() {
+        say(if connected {
+            "The connected providers list no models."
+        } else {
+            "No models. Connect a provider with: provider-soup connect"
+        });
+        return Ok(());
+    }
+    let count = |n: Option<u64>| n.map(|n| n.to_string()).unwrap_or_default();
+    let rows: Vec<Vec<String>> = models
+        .iter()
+        .map(|m| {
+            vec![
+                clean(&m.id),
+                count(m.context_window),
+                count(m.max_output_tokens),
+            ]
+        })
+        .collect();
+    print(&table(&["MODEL", "CONTEXT", "MAX OUTPUT"], &rows))
+}
+
+fn find_provider(registry: &Registry, name: &str) -> Outcome<String> {
+    if registry.get(name).is_some() {
+        return Ok(name.to_owned());
+    }
+    let found = ranked(registry, name);
+    for wanted in [EXACT, EXACT_WORD] {
+        let mut exact = found.iter().filter(|(rank, ..)| *rank == wanted);
+        match (exact.next(), exact.next()) {
+            (Some((_, id, _)), None) => return Ok((*id).to_owned()),
+            (Some(_), Some(_)) => break,
+            _ => {}
+        }
+    }
+    Err(unknown_provider(registry, name))
+}
+
+fn unknown_provider(registry: &Registry, id: &str) -> Failure {
+    let mut near: Vec<&str> = search(registry, id).into_iter().map(|(id, _)| id).collect();
+    if near.is_empty() {
+        near = close_ids(registry, id);
+    }
+    near.truncate(5);
+    let hint = if near.is_empty() {
+        "See them all with: provider-soup providers".to_owned()
+    } else {
+        format!("Did you mean {}?", near.join(", "))
+    };
+    misused(format!(
+        "There is no provider called {:?}. {hint}",
+        clean(id)
+    ))
+}
+
+async fn connect(home: &Home, id: Option<String>, set: &[String], no_check: bool) -> Outcome {
+    let registry = home.quiet_registry()?;
+    let wanted = id.as_deref();
+    let problem = registry
+        .problems()
+        .iter()
+        .find(|problem| Some(problem.id.as_str()) == wanted);
+    if let Some(problem) = problem {
+        return Err(failed(format!(
+            "This provider file cannot be used.\n{}",
+            home.file_problem(problem)
+        )));
+    }
+    home.warn(&registry);
+    let credentials = home.credentials(&registry)?;
+    let terminal = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    let id = match id {
+        Some(name) => find_provider(&registry, &name)?,
+        None if terminal => pick(&registry, &credentials)?,
+        None => {
+            return Err(misused(
+                "Name the provider to connect. See them all with: provider-soup providers",
+            ));
+        }
+    };
+    let app = App::new(registry, credentials.clone());
+    let config = app
+        .registry
+        .get(&id)
+        .ok_or_else(|| unknown_provider(&app.registry, &id))?;
+    if let Auth::Login { .. } = config.auth {
+        return Err(failed(format!(
+            "Signing in to {} is not supported yet.",
+            config.name
+        )));
+    }
+
+    let given = parse_set(&id, config, set)?;
+    let mut variables = BTreeMap::new();
+    let mut changed = Vec::new();
+    for (name, variable) in &config.variables {
+        let current = credentials.offered_variable(&id, name, config);
+        let value = match given.get(name) {
+            Some(value) => value.clone(),
+            None if terminal => ask_variable(variable, current.as_deref())?,
+            None => current.clone().ok_or_else(|| {
+                misused(format!(
+                    "{} needs a value: {}. Give it with --set {name}=VALUE",
+                    config.name, variable.prompt
+                ))
+            })?,
+        };
+        let value = check_text(&value)
+            .ok_or_else(|| failed(format!("{name} must be one word without spaces.")))?;
+        if current.as_deref() != Some(value) {
+            changed.push(name.clone());
+        }
+        variables.insert(name.clone(), value.to_owned());
+    }
+
+    let address = upstream::base_url("", &candidate(config, None, &variables), &credentials)
+        .map_err(|why| failed(format!("{} Nothing was saved.", why.message)))?;
+    if app.registry.is_custom(&id) {
+        introduce(home, &id, config, &address);
+    }
+    if config.kind == Kind::Local {
+        warn_shared_address(&app, &id, config, &address);
+    }
+
+    let mut asked_before = false;
+    let (key, new_key, verdict) = loop {
+        let (key, new_key) = match read_key(&id, config, &credentials, terminal, asked_before) {
+            Err(failure) if terminal && failure.code == 2 => {
+                say(&failure.message);
+                asked_before = true;
+                continue;
+            }
+            Err(failure) if failure.code == 2 => return Err(failed(failure.message)),
+            other => other?,
+        };
+        if !new_key && let Some(name) = key_env(config, key.as_deref()) {
+            say(&format!("Using the key in {name}."));
+        }
+        if no_check {
+            break (key, new_key, Check::Skipped);
+        }
+        if terminal {
+            say("Checking...");
+        }
+        let verdict = check(&app, config, key.as_deref(), &variables).await;
+        let failure = match &verdict {
+            Check::Refused(status) => refused(&id, config, key.is_some(), *status),
+            Check::Unusable(why) => return Err(failed(format!("{why} Nothing was saved."))),
+            _ => break (key, new_key, verdict),
+        };
+        if !terminal || !matches!(config.auth, Auth::ApiKey { .. }) {
+            return Err(failure);
+        }
+        say(&failure.message);
+        asked_before = true;
+    };
+
+    for name in changed {
+        credentials.set_variable(&id, &name, &variables[&name])?;
+    }
+    if new_key && let Some(key) = &key {
+        credentials.set_key(&id, key)?;
+    }
+    if !credentials.is_connected(&id, config) {
+        credentials.connect(&id)?;
+    }
+    let name = &config.name;
+    let mut text = match &verdict {
+        Check::Works(Some(count)) => format!("{name} is connected, with {}.\n", counted(*count)),
+        Check::Works(None) => format!("{name} is connected.\n"),
+        Check::Unsure(why) => format!("{name} is saved but not checked: {why}\n"),
+        _ => format!("{name} is saved.\n"),
+    };
+    if let Some(name) = key_env(config, credentials.key(&id, config).as_deref()) {
+        text.push_str(&format!("Its key is read from {name} and is not saved.\n"));
+    }
+    let has_models = matches!(verdict, Check::Works(Some(1..)));
+    let server = running(home).await;
+    let report = match &server {
+        Some((state, true)) => Report::from_server(state.port).await,
+        _ => None,
+    };
+    match server {
+        Some((_, true))
+            if has_models && report.is_some_and(|report| !report.models.contains_key(&id)) =>
+        {
+            text.push_str(
+                "\nRestart provider-soup to use it:\n\n  provider-soup stop\n  provider-soup start\n",
+            );
+        }
+        Some((state, true)) => text.push_str(&format!(
+            "\nUse it at {} with models named {id}/MODEL. List them with:\n\n  provider-soup models\n",
+            url(state.port)
+        )),
+        _ => text.push_str("\nNow start provider-soup and see the models:\n\n  provider-soup start\n  provider-soup models\n"),
+    }
+    print(&text)
+}
+
+fn introduce(home: &Home, id: &str, config: &ProviderConfig, address: &reqwest::Url) {
+    let file = home.dir.join("providers").join(id).join("provider.toml");
+    let replaces = if Registry::is_builtin(id) {
+        format!(" It replaces the built-in provider {id}.")
+    } else {
+        String::new()
+    };
+    let sends = match config.auth {
+        Auth::None => "Your requests go to",
+        _ => "Your key and requests go to",
+    };
+    say(&format!(
+        "{} comes from {}.{replaces}\n{sends} {address}",
+        clean(&config.name),
+        clean(&file.display().to_string())
+    ));
+}
+
+fn place(address: &reqwest::Url) -> (String, Option<u16>) {
+    let host = match address.host_str().unwrap_or_default() {
+        "localhost" | "[::1]" => "127.0.0.1",
+        host => host,
+    };
+    (host.to_owned(), address.port_or_known_default())
+}
+
+fn warn_shared_address(app: &App, id: &str, config: &ProviderConfig, address: &reqwest::Url) {
+    let shared = app.registry.iter().find(|(other, other_config)| {
+        *other != id
+            && app.credentials.is_connected(other, other_config)
+            && upstream::base_url(other, other_config, &app.credentials)
+                .is_ok_and(|used| place(&used) == place(address))
+    });
+    if let Some((other, other_config)) = shared {
+        warn(&format!(
+            "{} ({other}) already uses this address, so {} may be the same server.",
+            clean(&other_config.name),
+            clean(&config.name)
+        ));
+    }
+}
+
+fn refused(id: &str, config: &ProviderConfig, had_key: bool, status: u16) -> Failure {
+    if !had_key {
+        return failed(format!(
+            "{} needs a key (status {status}). Nothing was saved.",
+            config.name
+        ));
+    }
+    if status == 401 {
+        return failed(format!(
+            "{} did not accept this key (status 401). Nothing was saved.",
+            config.name
+        ));
+    }
+    failed(format!(
+        "{} refused to list its models with this key (status {status}). Nothing was saved.\n\
+         If the key is right but not allowed to list models, save it with: provider-soup connect {id} --no-check",
+        config.name
+    ))
+}
+
+fn parse_set(
+    id: &str,
+    config: &ProviderConfig,
+    set: &[String],
+) -> Outcome<BTreeMap<String, String>> {
+    let mut given = BTreeMap::new();
+    for item in set {
+        let (name, value) = item
+            .split_once('=')
+            .ok_or_else(|| misused("--set takes NAME=VALUE."))?;
+        if !config.variables.contains_key(name) {
+            let names: Vec<&str> = config.variables.keys().map(String::as_str).collect();
+            return Err(misused(if names.is_empty() {
+                format!("{id} has nothing to set.")
+            } else {
+                format!("{id} takes --set with: {}", names.join(", "))
+            }));
+        }
+        given.insert(name.to_owned(), value.to_owned());
+    }
+    Ok(given)
+}
+
+fn check_text(value: &str) -> Option<&str> {
+    let mut value = value.trim();
+    if value.starts_with("http://") || value.starts_with("https://") {
+        value = value.trim_end_matches('/');
+    }
+    let good = !value.is_empty() && value.chars().all(|c| !c.is_whitespace() && !c.is_control());
+    good.then_some(value)
+}
+
+fn ask_variable(variable: &Variable, current: Option<&str>) -> Outcome<String> {
+    loop {
+        let mut err = std::io::stderr();
+        let shown = current
+            .map(|c| format!(" [{}]", clean(c)))
+            .unwrap_or_default();
+        let _ = write!(err, "{}{shown}: ", variable.prompt);
+        let _ = err.flush();
+        let mut line = String::new();
+        let read = std::io::stdin()
+            .read_line(&mut line)
+            .map_err(|e| failed(format!("Could not read the answer: {e}")))?;
+        if read == 0 {
+            say("");
+            return Err(cancelled());
+        }
+        match (line.trim(), current) {
+            ("", Some(current)) => return Ok(current.to_owned()),
+            ("", None) => {}
+            (value, _) => return Ok(value.to_owned()),
+        }
+    }
+}
+
+fn read_key(
+    id: &str,
+    config: &ProviderConfig,
+    credentials: &Credentials,
+    terminal: bool,
+    asked_before: bool,
+) -> Outcome<(Option<String>, bool)> {
+    let Auth::ApiKey {
+        key_url, optional, ..
+    } = &config.auth
+    else {
+        return Ok((None, false));
+    };
+    let current = credentials.offered_key(id, config);
+    let where_to = match key_url {
+        Some(url) => format!("Create a key at {}", clean(url)),
+        None => format!("Read about its keys at {}", clean(&config.docs)),
+    };
+    let typed = if terminal {
+        if !asked_before {
+            say(&where_to);
+        }
+        let empty = match (&current, key_env(config, current.as_deref()), optional) {
+            (Some(_), Some(name), _) => format!(", Enter to use {name}"),
+            (Some(_), None, _) => ", Enter to keep the current one".into(),
+            (None, _, true) => ", Enter for none".into(),
+            (None, _, false) => String::new(),
+        };
+        let name = clean(&config.name);
+        ask_hidden(&format!("{name} key (hidden{empty}, Esc to cancel): "))?
+    } else {
+        let mut text = String::new();
+        std::io::stdin()
+            .take(MAX_KEY_BYTES)
+            .read_to_string(&mut text)
+            .map_err(|e| failed(format!("Could not read the key: {e}")))?;
+        text
+    };
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return if current.is_some() || *optional {
+            Ok((current, false))
+        } else {
+            Err(misused(if terminal {
+                "No key was given.".into()
+            } else {
+                format!("No key was given. {where_to}")
+            }))
+        };
+    }
+    if !typed.chars().all(|c| c.is_ascii_graphic()) {
+        return Err(misused(
+            "That does not look like one key: it has spaces or unusual characters.",
+        ));
+    }
+    Ok((Some(typed.to_owned()), true))
+}
+
+enum Check {
+    Works(Option<usize>),
+    Refused(u16),
+    Unusable(String),
+    Unsure(String),
+    Skipped,
+}
+
+fn candidate(
+    config: &ProviderConfig,
+    key: Option<&str>,
+    variables: &BTreeMap<String, String>,
+) -> ProviderConfig {
+    let mut candidate = config.clone();
+    for (name, variable) in &mut candidate.variables {
+        variable.env.clear();
+        variable.default = variables.get(name).cloned();
+    }
+    if let (Auth::ApiKey { header, prefix, .. }, Some(key)) = (&config.auth, key) {
+        candidate
+            .headers
+            .insert(header.clone(), format!("{prefix}{{{UNSAVED_KEY}}}"));
+        candidate.variables.insert(
+            UNSAVED_KEY.into(),
+            Variable {
+                default: Some(key.into()),
+                ..Variable::default()
+            },
+        );
+    }
+    candidate.auth = Auth::None;
+    candidate
+}
+
+async fn check(
+    app: &App,
+    config: &ProviderConfig,
+    key: Option<&str>,
+    variables: &BTreeMap<String, String>,
+) -> Check {
+    let Some(list_path) = &config.models.list_path else {
+        return Check::Unsure(format!("{} has no request to check it with.", config.name));
+    };
+    let candidate = candidate(config, key, variables);
+    match upstream::get_json(app, "", &candidate, list_path, CHECK_TIMEOUT).await {
+        Ok(body) => Check::Works(
+            ["data", "models"]
+                .iter()
+                .find_map(|field| body.get(field))
+                .unwrap_or(&body)
+                .as_array()
+                .map(Vec::len),
+        ),
+        Err(error) if error.code == "provider_refused" => match error.status {
+            400 | 401 | 403 => Check::Refused(error.status),
+            _ => Check::Unsure(error.message),
+        },
+        Err(error) if error.status < 500 => Check::Unusable(error.message),
+        Err(error) if config.kind == Kind::Local => Check::Unsure(format!(
+            "{} Start {} before using it.",
+            error.message, config.name
+        )),
+        Err(error) => Check::Unsure(error.message),
+    }
+}
+
+fn disconnect(home: &Home, name: &str) -> Outcome {
+    let registry = home.registry()?;
+    let credentials = home.credentials(&registry)?;
+    let found = find_provider(&registry, name).ok();
+    let id = found.as_deref().unwrap_or(name);
+    let config = registry.get(id);
+    let removed = credentials.remove(id)?;
+    let Some(config) = config else {
+        return if removed {
+            print(&format!("{} is disconnected.\n", clean(id)))
+        } else {
+            Err(unknown_provider(&registry, id))
+        };
+    };
+    let key = credentials.key(id, config);
+    if credentials.is_connected(id, config)
+        && let Some(name) = key_env(config, key.as_deref())
+    {
+        return Err(failed(format!(
+            "{} is still connected through {name} in the environment. Unset it to disconnect.",
+            config.name
+        )));
+    }
+    print(&if removed {
+        format!("{} is disconnected.\n", config.name)
+    } else {
+        format!("{} was not connected.\n", config.name)
+    })
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct State {
+    pid: u32,
+    port: u16,
+    background: bool,
+}
+
+struct StateLock {
+    file: File,
+}
+
+impl StateLock {
+    async fn take(home: &Home, state: &State) -> Outcome<Option<Self>> {
+        home.create()?;
+        let path = home.state_path(state.port);
+        let fail = |e: std::io::Error| failed(format!("Could not write {}: {e}", path.display()));
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(&path)
+            .map_err(fail)?;
+        for _ in 0..10 {
+            match file.try_lock() {
+                Ok(()) => {
+                    let text = serde_json::to_string(state).map_err(|e| failed(e.to_string()))?;
+                    file.set_len(0).map_err(fail)?;
+                    file.write_all(text.as_bytes()).map_err(fail)?;
+                    return Ok(Some(Self { file }));
+                }
+                Err(TryLockError::WouldBlock) => tokio::time::sleep(POLL).await,
+                Err(TryLockError::Error(e)) => return Err(fail(e)),
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl Drop for StateLock {
+    fn drop(&mut self) {
+        let _ = self.file.set_len(0);
+    }
+}
+
+fn recorded(home: &Home) -> Vec<State> {
+    let Ok(entries) = std::fs::read_dir(&home.dir) else {
+        return Vec::new();
+    };
+    let mut states: Vec<State> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let port = name.strip_prefix("server-")?.strip_suffix(".json")?;
+            let port = port.parse().ok()?;
+            recorded_at(home, port).filter(|state| state.port == port)
+        })
+        .collect();
+    states.sort_by_key(|state| (!state.background, state.port));
+    states
+}
+
+fn recorded_at(home: &Home, port: u16) -> Option<State> {
+    let mut file = File::open(home.state_path(port)).ok()?;
+    match file.try_lock_shared() {
+        Err(TryLockError::WouldBlock) => {}
+        _ => return None,
+    }
+    let mut text = String::new();
+    file.rewind().ok()?;
+    file.read_to_string(&mut text).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+async fn ask(port: u16, path: &str, wait: Duration) -> Option<Value> {
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(wait)
+        .build()
+        .ok()?;
+    let response = client
+        .get(format!("http://127.0.0.1:{port}{path}"))
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    response.json().await.ok()
+}
+
+async fn confirmed(state: &State) -> bool {
+    let health = ask(state.port, "/health", Duration::from_secs(2)).await;
+    health.is_some_and(|health| {
+        health["name"] == "provider-soup" && health["pid"].as_u64() == Some(state.pid.into())
+    })
+}
+
+async fn servers(home: &Home) -> Vec<(State, bool)> {
+    join_all(recorded(home).into_iter().map(|state| async move {
+        let confirmed = confirmed(&state).await;
+        (state, confirmed)
+    }))
+    .await
+}
+
+async fn running(home: &Home) -> Option<(State, bool)> {
+    let mut servers = servers(home).await;
+    servers.sort_by_key(|(_, confirmed)| !confirmed);
+    servers.into_iter().next()
+}
+
+fn url(port: u16) -> String {
+    format!("http://127.0.0.1:{port}/v1")
+}
+
+async fn serve(home: &Home, port: u16, background: bool) -> Outcome {
+    let app = home.app()?;
+    app.settings()?;
+    let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+        Ok(listener) => listener,
+        Err(error) if error.kind() == ErrorKind::AddrInUse => {
+            return Err(failed(if recorded_at(home, port).is_some() {
+                format!("provider-soup is already running at {}", url(port))
+            } else {
+                format!(
+                    "Port {port} is already in use by another program. Choose another with --port."
+                )
+            }));
+        }
+        Err(error) => return Err(failed(format!("Could not listen on port {port}: {error}"))),
+    };
+    let port = listener
+        .local_addr()
+        .map_err(|e| failed(e.to_string()))?
+        .port();
+    let state = State {
+        pid: std::process::id(),
+        port,
+        background,
+    };
+    let watch = |kind| signal(kind).map_err(|e| failed(format!("Could not watch signals: {e}")));
+    let mut interrupt = watch(SignalKind::interrupt())?;
+    let mut terminate = watch(SignalKind::terminate())?;
+    let mut hangup = watch(SignalKind::hangup())?;
+    let lock = StateLock::take(home, &state).await?;
+    if lock.is_none() {
+        return Err(failed(format!(
+            "Another program holds {}.",
+            home.state_path(port).display()
+        )));
+    }
+    print(&format!("provider-soup is running at {}\n", url(port)))?;
+    if !background {
+        say("Press Ctrl-C to stop.");
+    }
+    let shutdown = async move {
+        loop {
+            tokio::select! {
+                _ = interrupt.recv() => break,
+                _ = terminate.recv() => break,
+                _ = hangup.recv() => if !background { break },
+            }
+        }
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = interrupt.recv() => {}
+                _ = terminate.recv() => {}
+            }
+            std::process::exit(1);
+        });
+    };
+    let result = server::serve(listener, app, shutdown).await;
+    drop(lock);
+    result.map_err(|e| failed(format!("The server stopped: {e}")))
+}
+
+fn already_running(state: &State, port: Option<u16>) -> Outcome {
+    match port {
+        Some(port) if port != state.port && port != 0 => Err(failed(format!(
+            "provider-soup is already running at {}. Stop it first to change the port.",
+            url(state.port)
+        ))),
+        _ => print(&format!(
+            "provider-soup is already running at {}\n",
+            url(state.port)
+        )),
+    }
+}
+
+async fn start(home: &Home, port: Option<u16>) -> Outcome {
+    home.registry()?;
+    home.create()?;
+    let lock_path = home.dir.join(START_LOCK);
+    let fail_lock =
+        |e: std::io::Error| failed(format!("Could not write {}: {e}", lock_path.display()));
+    let one_at_a_time = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(&lock_path)
+        .map_err(fail_lock)?;
+    one_at_a_time.lock().map_err(fail_lock)?;
+    match running(home).await {
+        Some((state, true)) => return already_running(&state, port),
+        Some((state, false)) => {
+            return Err(failed(format!(
+                "A server is recorded at {} but does not answer. Try again, or see {}",
+                url(state.port),
+                home.log_path().display()
+            )));
+        }
+        None => {}
+    }
+    let log_path = home.log_path();
+    let fail_log =
+        |e: std::io::Error| failed(format!("Could not write {}: {e}", log_path.display()));
+    let log = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(&log_path)
+        .map_err(fail_log)?;
+    let from = log.metadata().map_err(fail_log)?.len();
+    let program = std::env::current_exe()
+        .map_err(|e| failed(format!("Could not find this program's own file: {e}")))?;
+    let mut child = std::process::Command::new(program)
+        .arg("serve")
+        .arg("--background")
+        .args(["--port", &port.unwrap_or(DEFAULT_PORT).to_string()])
+        .env("PROVIDER_SOUP_HOME", &home.dir)
+        .current_dir(&home.dir)
+        .stdin(Stdio::null())
+        .stdout(log.try_clone().map_err(fail_log)?)
+        .stderr(log)
+        .process_group(0)
+        .spawn()
+        .map_err(|e| failed(format!("Could not start: {e}")))?;
+    let Some(state) = wait_until_ready(home, &mut child).await? else {
+        return Err(failed(last_words(&log_path, from)));
+    };
+    print(&format!(
+        "provider-soup is running at {}\nStop it with: provider-soup stop\n",
+        url(state.port)
+    ))
+}
+
+async fn wait_until_ready(home: &Home, child: &mut Child) -> Outcome<Option<State>> {
+    let deadline = Instant::now() + START_TIMEOUT;
+    while Instant::now() < deadline {
+        let exited = child
+            .try_wait()
+            .map_err(|e| failed(format!("Could not watch the new process: {e}")))?
+            .is_some();
+        if exited {
+            return Ok(None);
+        }
+        let ours = recorded(home)
+            .into_iter()
+            .find(|state| state.pid == child.id());
+        if let Some(state) = ours
+            && confirmed(&state).await
+        {
+            return Ok(Some(state));
+        }
+        tokio::time::sleep(POLL).await;
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    Err(failed(format!(
+        "It did not answer within {} seconds and was stopped. See {}",
+        START_TIMEOUT.as_secs(),
+        home.log_path().display()
+    )))
+}
+
+fn last_words(log: &Path, from: u64) -> String {
+    let mut text = String::new();
+    if let Ok(mut file) = File::open(log) {
+        let _ = file.seek(std::io::SeekFrom::Start(from));
+        let _ = file.read_to_string(&mut text);
+    }
+    let text = text.rsplit("error: ").next().unwrap_or_default().trim();
+    if text.is_empty() {
+        format!("It stopped right after starting. See {}", log.display())
+    } else {
+        text.to_owned()
+    }
+}
+
+async fn stop(home: &Home) -> Outcome {
+    let states = recorded(home);
+    if states.is_empty() {
+        return print("provider-soup is not running.\n");
+    }
+    let mut stopped = Vec::new();
+    let mut problems = Vec::new();
+    for state in &states {
+        if !confirmed(state).await {
+            problems.push(format!(
+                "Nothing at {} confirmed that it is process {}, so that process was left alone.",
+                url(state.port),
+                state.pid
+            ));
+            continue;
+        }
+        ask_to_stop(state.pid)?;
+        stopped.push(state);
+    }
+    let deadline = Instant::now() + STOP_TIMEOUT;
+    for state in stopped {
+        let mut still = true;
+        while still && Instant::now() < deadline {
+            tokio::time::sleep(POLL).await;
+            still = recorded_at(home, state.port).is_some_and(|now| now.pid == state.pid);
+        }
+        if still {
+            problems.push(format!("Process {} is still stopping.", state.pid));
+        } else if states.len() == 1 {
+            print("provider-soup is stopped.\n")?;
+        } else {
+            print(&format!("Stopped the one at {}\n", url(state.port)))?;
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(failed(problems.join("\n")))
+    }
+}
+
+fn ask_to_stop(pid: u32) -> Outcome {
+    let sent = std::process::Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    if sent {
+        Ok(())
+    } else {
+        Err(failed(format!("Could not stop process {pid}.")))
+    }
+}
+
+async fn status(home: &Home, json: bool) -> Outcome {
+    let app = home.app()?;
+    let credentials = &app.credentials;
+    let mut servers = servers(home).await;
+    servers.sort_by_key(|(_, confirmed)| !confirmed);
+    let answering = servers
+        .iter()
+        .find(|(_, confirmed)| *confirmed)
+        .map(|(state, _)| state.port);
+    let port = answering.unwrap_or(DEFAULT_PORT);
+    let from_server = match answering {
+        Some(port) => Report::from_server(port).await,
+        None => None,
+    };
+    let report = match from_server {
+        Some(report) => report,
+        None => Report::from_providers(&app).await,
+    };
+    let settings = settings_problem(&app).map(|problem| clean_lines(&problem.message));
+    if json {
+        let providers: Vec<Value> = app
+            .registry
+            .iter()
+            .map(|(id, config)| {
+                let key = credentials.key(id, config);
+                json!({
+                    "id": id,
+                    "name": config.name,
+                    "connected": credentials.is_connected(id, config),
+                    "custom": app.registry.is_custom(id),
+                    "models": report.models.get(id).copied().unwrap_or(0),
+                    "key_from": key_env(config, key.as_deref()),
+                    "problem": report.problem(&app, id, config),
+                })
+            })
+            .collect();
+        let problems: Vec<String> = settings
+            .into_iter()
+            .chain(home.file_problems(&app.registry))
+            .collect();
+        return print_json(&json!({
+            "running": answering.is_some(),
+            "url": url(port),
+            "version": env!("CARGO_PKG_VERSION"),
+            "providers": providers,
+            "problems": problems,
+        }));
+    }
+    let mut text = String::new();
+    for (state, confirmed) in &servers {
+        text.push_str(&if *confirmed {
+            format!("{} at {}\n", out("32", "Running"), url(state.port))
+        } else {
+            format!(
+                "Recorded at {} but not answering. See {}\n",
+                url(state.port),
+                home.log_path().display()
+            )
+        });
+    }
+    if servers.is_empty() {
+        text.push_str("Not running. Start it with: provider-soup start\n");
+    }
+    if let Some(problem) = settings {
+        text.push_str(&format!("{} {problem}\n", out("31", "Problem:")));
+    }
+    let mut lines = String::new();
+    for (id, config) in app.registry.iter() {
+        let problem = report.problem(&app, id, config);
+        if problem.is_none() && !credentials.is_connected(id, config) {
+            continue;
+        }
+        let mut facts = Vec::new();
+        if app.registry.is_custom(id) {
+            facts.push("custom".to_owned());
+        }
+        if let Some(count) = report.models.get(id) {
+            facts.push(counted(*count));
+        }
+        if let Some(name) = key_env(config, credentials.key(id, config).as_deref()) {
+            facts.push(format!("key from {name}"));
+        }
+        let facts = if facts.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", facts.join(", "))
+        };
+        lines.push_str(&format!("  {}{facts}\n", clean(&config.name)));
+        if let Some(problem) = problem {
+            lines.push_str(&format!("    {} {problem}\n", out("31", "Problem:")));
+        }
+    }
+    if lines.is_empty() {
+        text.push_str("No providers connected. Connect one with: provider-soup connect\n");
+    } else {
+        text.push_str(&format!("Providers:\n{lines}"));
+    }
+    print(&text)
+}
+
+struct RawTerminal {
+    saved: String,
+}
+
+impl RawTerminal {
+    fn enter() -> Outcome<Self> {
+        let fail =
+            || failed("This terminal cannot hide typing. Send the key on standard input instead.");
+        let saved = stty(&["-g"]).ok_or_else(fail)?;
+        let raw = Self { saved };
+        stty(&["-icanon", "-echo", "-isig", "min", "1", "time", "0"]).ok_or_else(fail)?;
+        Ok(raw)
+    }
+}
+
+impl Drop for RawTerminal {
+    fn drop(&mut self) {
+        stty(&[&self.saved]);
+    }
+}
+
+fn stty(args: &[&str]) -> Option<String> {
+    let output = std::process::Command::new("stty")
+        .args(args)
+        .stdin(Stdio::inherit())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+fn read_chunk() -> Outcome<Vec<u8>> {
+    let mut buffer = [0; 1024];
+    let read = std::io::stdin()
+        .lock()
+        .read(&mut buffer)
+        .map_err(|e| failed(format!("Could not read the keyboard: {e}")))?;
+    if read == 0 {
+        return Err(cancelled());
+    }
+    Ok(buffer[..read].to_vec())
+}
+
+fn ask_hidden(prompt: &str) -> Outcome<String> {
+    let raw = RawTerminal::enter()?;
+    let mut err = std::io::stderr();
+    let _ = write!(err, "{prompt}");
+    let _ = err.flush();
+    let mut typed: Vec<u8> = Vec::new();
+    let result = 'read: loop {
+        let chunk = match read_chunk() {
+            Ok(chunk) => chunk,
+            Err(failure) => break Err(failure),
+        };
+        if chunk == [0x1b] {
+            break Err(cancelled());
+        }
+        if chunk.first() == Some(&0x1b) && !chunk.starts_with(b"\x1b[200~") {
+            continue;
+        }
+        for byte in chunk {
+            match byte {
+                b'\r' | b'\n' => break 'read Ok(()),
+                0x03 | 0x04 => break 'read Err(cancelled()),
+                0x08 | 0x7f => {
+                    typed.pop();
+                }
+                0x15 => typed.clear(),
+                _ => typed.push(byte),
+            }
+        }
+    };
+    drop(raw);
+    say("");
+    result?;
+    let typed = String::from_utf8_lossy(&typed);
+    Ok(typed.replace("\x1b[200~", "").replace("\x1b[201~", ""))
+}
+
+fn pick(registry: &Registry, credentials: &Credentials) -> Outcome<String> {
+    let raw = RawTerminal::enter()?;
+    let mut filter = String::new();
+    let mut selected = 0;
+    let mut drawn = 0;
+    let result = 'choose: loop {
+        let groups = choices(registry, &filter);
+        let count: usize = groups.iter().map(|(_, found)| found.len()).sum();
+        selected = selected.min(count.saturating_sub(1));
+        drawn = draw_picker(registry, &groups, credentials, &filter, selected, drawn);
+        let chunk = match read_chunk() {
+            Ok(chunk) => chunk,
+            Err(failure) => break Err(failure),
+        };
+        match chunk.as_slice() {
+            b"\x1b[A" | b"\x1bOA" => selected = selected.saturating_sub(1),
+            b"\x1b[B" | b"\x1bOB" => selected += 1,
+            b"\x1b[5~" => selected = selected.saturating_sub(10),
+            b"\x1b[6~" => selected += 10,
+            b"\x1b" => break Err(cancelled()),
+            [0x1b, ..] => {}
+            bytes => {
+                for c in String::from_utf8_lossy(bytes).chars() {
+                    match c {
+                        '\r' | '\n' => {
+                            let groups = choices(registry, &filter);
+                            let id = groups
+                                .iter()
+                                .flat_map(|(_, found)| found.iter().map(|(id, _)| *id))
+                                .nth(selected);
+                            if let Some(id) = id {
+                                break 'choose Ok(id.to_owned());
+                            }
+                        }
+                        '\x03' | '\x04' => break 'choose Err(cancelled()),
+                        '\x08' | '\x7f' => {
+                            filter.pop();
+                            selected = 0;
+                        }
+                        '\x15' => filter.clear(),
+                        c if !c.is_control() => {
+                            filter.push(c);
+                            selected = 0;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    };
+    let mut err = std::io::stderr();
+    let _ = write!(err, "\r\x1b[{}A\x1b[J", drawn.max(1));
+    let _ = err.flush();
+    drop(raw);
+    result
+}
+
+type Choices<'a> = Vec<(Option<Kind>, Vec<(&'a str, &'a ProviderConfig)>)>;
+
+fn choices<'a>(registry: &'a Registry, filter: &str) -> Choices<'a> {
+    if filter.trim().is_empty() {
+        let groups = by_kind(registry).into_iter();
+        return groups.map(|(kind, found)| (Some(kind), found)).collect();
+    }
+    let found = search(registry, filter);
+    if found.is_empty() {
+        Vec::new()
+    } else {
+        vec![(None, found)]
+    }
+}
+
+fn shorten(text: &str, room: usize) -> String {
+    if text.chars().count() <= room {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(room.saturating_sub(1)).collect();
+    if room == 0 { kept } else { kept + "…" }
+}
+
+fn picker_line(mark: &str, name: &str, id: &str, state: &str, width: usize, room: usize) -> String {
+    let left = room.saturating_sub(mark.chars().count() + 3);
+    let wanted = id.chars().count() + state.chars().count();
+    let width = width.min(left.saturating_sub(wanted).max(left / 2));
+    let id = shorten(id, left.saturating_sub(width + state.chars().count()));
+    let name = shorten(name, width);
+    shorten(&format!("{mark} {name:width$}  {id}{state}"), room)
+}
+
+fn draw_picker(
+    registry: &Registry,
+    groups: &Choices,
+    credentials: &Credentials,
+    filter: &str,
+    selected: usize,
+    drawn: usize,
+) -> usize {
+    let size = stty(&["size"]).unwrap_or_default();
+    let mut size = size.split(' ').filter_map(|n| n.parse::<usize>().ok());
+    let rows = size.next().filter(|n| *n > 0).unwrap_or(24);
+    let columns = size.next().filter(|n| *n > 0).unwrap_or(80);
+    let room = columns.saturating_sub(1);
+    let fit = |text: &str| shorten(text, room);
+    let width = groups
+        .iter()
+        .flat_map(|(_, found)| found.iter().map(|(_, config)| config.name.chars().count()))
+        .max()
+        .unwrap_or(0);
+    let mut lines = Vec::new();
+    let mut at = 0;
+    let mut item = 0;
+    for (kind, found) in groups {
+        if let Some(kind) = kind {
+            lines.push(paint(true, "1", &fit(kind_title(*kind))));
+        }
+        for (id, config) in found {
+            let mark = if item == selected { ">" } else { " " };
+            let mut state = String::new();
+            if registry.is_custom(id) {
+                state.push_str("  custom");
+            }
+            if credentials.is_connected(id, config) {
+                state.push_str("  connected");
+            }
+            let line = picker_line(mark, &clean(&config.name), id, &state, width, room);
+            if item == selected {
+                at = lines.len();
+                lines.push(paint(true, "7", &line));
+            } else {
+                lines.push(line);
+            }
+            item += 1;
+        }
+    }
+    if lines.is_empty() {
+        lines.push(fit("No provider matches. Backspace to change the filter."));
+    }
+    let room = rows.saturating_sub(4).max(3);
+    let from = (at + 2)
+        .saturating_sub(room)
+        .min(lines.len().saturating_sub(room));
+    let mut text = String::new();
+    if drawn > 0 {
+        text.push_str(&format!("\r\x1b[{drawn}A\x1b[J"));
+    }
+    text.push_str(&fit(&format!("Find a provider: {filter}_")));
+    text.push('\n');
+    let shown = &lines[from..lines.len().min(from + room)];
+    for line in shown {
+        text.push_str(line);
+        text.push('\n');
+    }
+    text.push_str(&paint(
+        true,
+        "2",
+        &fit("Type to filter, arrows to move, Enter to choose, Esc to cancel"),
+    ));
+    text.push('\n');
+    let mut err = std::io::stderr();
+    let _ = err.write_all(text.as_bytes());
+    let _ = err.flush();
+    shown.len() + 2
+}

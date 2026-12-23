@@ -1,0 +1,14 @@
+name = "Nebius Token Factory"
+kind = "cloud"
+website = "https://tokenfactory.nebius.com"
+docs = "https://docs.tokenfactory.nebius.com/api-reference/introduction"
+format = "openai_chat"
+base_url = "https://api.tokenfactory.nebius.com/v1"
+
+[auth]
+type = "api_key"
+env = ["NEBIUS_API_KEY"]
+key_url = "https://tokenfactory.nebius.com/project/api-keys"
+
+[models]
+list_path = "/models"

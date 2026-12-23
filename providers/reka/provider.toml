@@ -1,0 +1,14 @@
+name = "Reka"
+kind = "cloud"
+website = "https://reka.ai"
+docs = "https://docs.reka.ai/chat/overview"
+format = "openai_chat"
+base_url = "https://api.reka.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["REKA_API_KEY"]
+key_url = "https://developer.reka.ai/keys"
+
+[models]
+list_path = "/models"

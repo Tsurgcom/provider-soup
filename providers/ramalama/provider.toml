@@ -1,0 +1,17 @@
+name = "RamaLama"
+kind = "local"
+website = "https://ramalama.ai"
+docs = "https://github.com/containers/ramalama/blob/main/docs/ramalama-serve.1.md"
+format = "openai_chat"
+base_url = "{address}/v1"
+
+[auth]
+type = "api_key"
+optional = true
+
+[variables.address]
+prompt = "Server address"
+default = "http://127.0.0.1:8080"
+
+[models]
+list_path = "/models"

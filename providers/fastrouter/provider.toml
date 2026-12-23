@@ -1,0 +1,14 @@
+name = "FastRouter"
+kind = "gateway"
+website = "https://fastrouter.ai"
+docs = "https://docs.fastrouter.ai/api-reference/chat-completions"
+format = "openai_chat"
+base_url = "https://api.fastrouter.ai/api/v1"
+
+[auth]
+type = "api_key"
+env = ["FASTROUTER_API_KEY"]
+key_url = "https://dashboard.fastrouter.ai/"
+
+[models]
+list_path = "/models"

@@ -1,0 +1,17 @@
+name = "Docker Model Runner"
+kind = "local"
+search = ["DMR", "Docker Desktop"]
+website = "https://www.docker.com/products/model-runner/"
+docs = "https://docs.docker.com/ai/model-runner/api-reference/"
+format = "openai_chat"
+base_url = "{address}/engines/v1"
+
+[auth]
+type = "none"
+
+[variables.address]
+prompt = "Server address"
+default = "http://127.0.0.1:12434"
+
+[models]
+list_path = "/models"

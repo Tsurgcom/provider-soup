@@ -1,0 +1,15 @@
+name = "Poe"
+kind = "gateway"
+search = ["Quora"]
+website = "https://poe.com"
+docs = "https://creator.poe.com/docs/external-applications/openai-compatible-api"
+format = "openai_chat"
+base_url = "https://api.poe.com/v1"
+
+[auth]
+type = "api_key"
+env = ["POE_API_KEY"]
+key_url = "https://poe.com/api/keys"
+
+[models]
+list_path = "/models"

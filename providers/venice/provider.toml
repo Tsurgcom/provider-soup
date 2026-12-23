@@ -1,0 +1,13 @@
+name = "Venice"
+kind = "gateway"
+website = "https://venice.ai"
+docs = "https://docs.venice.ai/overview/about-venice"
+format = "openai_chat"
+base_url = "https://api.venice.ai/api/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://venice.ai/settings/api"
+
+[models]
+list_path = "/models"

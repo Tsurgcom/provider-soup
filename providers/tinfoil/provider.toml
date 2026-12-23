@@ -1,0 +1,14 @@
+name = "Tinfoil"
+kind = "cloud"
+website = "https://tinfoil.sh"
+docs = "https://docs.tinfoil.sh/quickstart"
+format = "openai_chat"
+base_url = "https://inference.tinfoil.sh/v1"
+
+[auth]
+type = "api_key"
+env = ["TINFOIL_API_KEY"]
+key_url = "https://dash.tinfoil.sh/"
+
+[models]
+list_path = "/models"

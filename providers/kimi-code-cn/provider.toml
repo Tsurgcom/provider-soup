@@ -1,0 +1,29 @@
+name = "Kimi Code (China)"
+kind = "subscription"
+search = ["moonshot", "k3", "月之暗面"]
+website = "https://www.kimi.com/code"
+docs = "https://www.kimi.com/code/docs/"
+format = "openai_chat"
+base_url = "https://api.kimi.com/coding/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://www.kimi.com/code/console"
+
+[models]
+list_path = "/models"
+
+[[models.known]]
+id = "k3.2-flash"
+context_window = 1048576
+
+[[models.known]]
+id = "k3.1-pro"
+context_window = 1048576
+
+[[models.known]]
+id = "k3.1-pro-highspeed"
+context_window = 1048576
+
+[[models.known]]
+id = "kimi-for-coding"

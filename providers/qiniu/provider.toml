@@ -1,0 +1,14 @@
+name = "Qiniu AI"
+kind = "gateway"
+search = ["qnaigc", "七牛云"]
+website = "https://www.qiniu.com"
+docs = "https://developer.qiniu.com/aitokenapi/13000/claude-inference-api"
+format = "openai_chat"
+base_url = "https://api.qnaigc.com/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://portal.qiniu.com/ai-inference/api-key"
+
+[models]
+list_path = "/models"

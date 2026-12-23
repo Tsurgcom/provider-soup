@@ -1,0 +1,15 @@
+name = "OpenCode Go"
+kind = "subscription"
+search = ["Anomaly"]
+website = "https://opencode.ai"
+docs = "https://opencode.ai/docs/console/go/"
+format = "openai_chat"
+base_url = "https://opencode.ai/inference/go"
+path = "/openai/v1/chat/completions"
+
+[auth]
+type = "api_key"
+key_url = "https://opencode.ai/console"
+
+[models]
+list_path = "/v1/models"

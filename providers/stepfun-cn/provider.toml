@@ -1,0 +1,17 @@
+name = "StepFun (China)"
+kind = "cloud"
+search = ["step-3", "阶跃星辰"]
+website = "https://www.stepfun.com"
+docs = "https://platform.stepfun.com/docs/zh/api-reference/chat/chat-completion-create"
+format = "openai_chat"
+base_url = "https://api.stepfun.com/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://platform.stepfun.com/interface-key"
+
+[models]
+list_path = "/models"
+
+[request]
+rename = { max_completion_tokens = "max_tokens" }

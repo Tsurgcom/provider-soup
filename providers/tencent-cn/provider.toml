@@ -1,0 +1,13 @@
+name = "Tencent Cloud TokenHub (Hunyuan, China)"
+kind = "cloud"
+search = ["hy4", "腾讯", "混元"]
+website = "https://cloud.tencent.com"
+docs = "https://www.tencentcloud.com/document/product/1300/78941"
+format = "openai_chat"
+base_url = "https://tokenhub.tencentcloudmaas.com/v1"
+
+[auth]
+type = "api_key"
+
+[models]
+list_path = "/models"

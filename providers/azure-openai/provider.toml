@@ -1,0 +1,20 @@
+name = "Azure OpenAI"
+kind = "cloud"
+search = ["microsoft", "copilot", "foundry"]
+website = "https://azure.microsoft.com/products/ai-foundry"
+docs = "https://learn.microsoft.com/en-us/azure/foundry/openai/api-version-lifecycle"
+format = "openai_responses"
+base_url = "https://{resource}.openai.azure.com/openai/v1"
+
+[auth]
+type = "api_key"
+header = "api-key"
+prefix = ""
+env = ["AZURE_OPENAI_API_KEY"]
+key_url = "https://ai.azure.com/"
+
+[variables.resource]
+prompt = "Azure OpenAI resource name"
+
+[models]
+list_path = "/models"

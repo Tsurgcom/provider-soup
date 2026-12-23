@@ -1,0 +1,15 @@
+name = "Krutrim Cloud"
+kind = "cloud"
+search = ["ola"]
+website = "https://www.olakrutrim.com"
+docs = "https://docs.cloud.olakrutrim.com/basics/ai-studio/ai-jobs/inferencing"
+format = "openai_chat"
+base_url = "https://cloud.olakrutrim.com/v1"
+
+[auth]
+type = "api_key"
+env = ["KRUTRIM_CLOUD_API_KEY"]
+key_url = "https://cloud.olakrutrim.com/console/inference-service?section=api-keys"
+
+[[models.known]]
+id = "krutrim-1"

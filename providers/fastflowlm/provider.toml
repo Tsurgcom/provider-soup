@@ -1,0 +1,17 @@
+name = "FastFlowLM"
+kind = "local"
+search = ["Ryzen AI", "AMD", "NPU"]
+website = "https://fastflowlm.com"
+docs = "https://fastflowlm.com/docs/instructions/server/"
+format = "openai_chat"
+base_url = "{address}/v1"
+
+[auth]
+type = "none"
+
+[variables.address]
+prompt = "Server address"
+default = "http://127.0.0.1:52625"
+
+[models]
+list_path = "/models"

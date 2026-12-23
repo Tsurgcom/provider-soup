@@ -1,0 +1,24 @@
+name = "SenseNova"
+kind = "cloud"
+search = ["sensetime", "商汤", "日日新"]
+website = "https://platform.sensenova.cn"
+docs = "https://platform.sensenova.cn/docs"
+format = "openai_chat"
+base_url = "https://token.sensenova.cn/v1"
+
+[auth]
+type = "api_key"
+env = ["SENSENOVA_API_KEY"]
+key_url = "https://platform.sensenova.cn/console/keys"
+
+[models]
+list_path = "/models"
+
+[[models.known]]
+id = "sensenova-6.9-flash"
+
+[[models.known]]
+id = "sensenova-6.8-flash-lite"
+
+[request]
+rename = { max_completion_tokens = "max_tokens" }

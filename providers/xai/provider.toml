@@ -1,0 +1,15 @@
+name = "xAI"
+kind = "cloud"
+search = ["grok", "twitter"]
+website = "https://x.ai"
+docs = "https://docs.grok.com/developers/rest-api-reference/inference.md"
+format = "openai_responses"
+base_url = "https://api.grok.com/v1"
+
+[auth]
+type = "api_key"
+env = ["XAI_API_KEY"]
+key_url = "https://console.x.ai/team/default/api-keys"
+
+[models]
+list_path = "/models"

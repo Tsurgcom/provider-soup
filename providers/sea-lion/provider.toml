@@ -1,0 +1,14 @@
+name = "SEA-LION (AI Singapore)"
+kind = "cloud"
+search = ["sealion", "aisg"]
+website = "https://sea-lion.ai"
+docs = "https://docs.sea-lion.ai/guides/inferencing/api"
+format = "openai_chat"
+base_url = "https://api.sea-lion.ai/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://playground.sea-lion.ai/"
+
+[models]
+list_path = "/models"

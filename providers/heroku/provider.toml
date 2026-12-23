@@ -1,0 +1,18 @@
+name = "Heroku Managed Inference"
+kind = "cloud"
+search = ["salesforce"]
+website = "https://www.heroku.com"
+docs = "https://devcenter.heroku.com/articles/heroku-inference-api-v1-chat-completions"
+format = "openai_chat"
+base_url = "{inference_url}/v1"
+
+[auth]
+type = "api_key"
+env = ["INFERENCE_KEY"]
+
+[variables.inference_url]
+prompt = "The add-on's INFERENCE_URL"
+env = ["INFERENCE_URL"]
+
+[models]
+known = [{ id = "claude-4-5-sonnet" }, { id = "claude-4-sonnet" }]

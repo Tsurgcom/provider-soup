@@ -1,0 +1,14 @@
+name = "Cortecs"
+kind = "gateway"
+website = "https://cortecs.ai"
+docs = "https://docs.cortecs.ai/api/models"
+format = "openai_chat"
+base_url = "https://api.cortecs.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["CORTECS_API_KEY"]
+key_url = "https://cortecs.ai/console/credentials"
+
+[models]
+list_path = "/models"

@@ -1,0 +1,15 @@
+name = "Baidu Qianfan"
+kind = "cloud"
+search = ["ernie", "wenxin", "百度", "千帆", "文心一言"]
+website = "https://cloud.baidu.com/product-s/qianfan_home"
+docs = "https://cloud.baidu.com/doc/qianfan-api/s/3m9b5lqft"
+format = "openai_chat"
+base_url = "https://qianfan.baidubce.com/v2"
+
+[auth]
+type = "api_key"
+env = ["QIANFAN_API_KEY"]
+key_url = "https://console.bce.baidu.com/iam/#/iam/apikey/list"
+
+[models]
+list_path = "/models"

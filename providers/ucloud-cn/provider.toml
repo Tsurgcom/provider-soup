@@ -1,0 +1,14 @@
+name = "UCloud ModelVerse (China)"
+kind = "cloud"
+search = ["astraflow", "优刻得"]
+website = "https://astraflow.ucloud.cn"
+docs = "https://astraflow.ucloud.cn/docs/modelverse/api_doc/common/certificate"
+format = "openai_chat"
+base_url = "https://api.modelverse.cn/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://console.ucloud.cn/modelverse/experience/api-keys"
+
+[models]
+list_path = "/models"

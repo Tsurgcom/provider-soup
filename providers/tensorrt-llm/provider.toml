@@ -1,0 +1,17 @@
+name = "TensorRT LLM"
+kind = "local"
+search = ["NVIDIA", "trtllm-serve"]
+website = "https://github.com/NVIDIA/TensorRT-LLM"
+docs = "https://nvidia.github.io/TensorRT-LLM/commands/trtllm-serve/trtllm-serve.html"
+format = "openai_chat"
+base_url = "{address}/v1"
+
+[auth]
+type = "none"
+
+[variables.address]
+prompt = "Server address"
+default = "http://127.0.0.1:8000"
+
+[models]
+list_path = "/models"

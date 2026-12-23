@@ -1,0 +1,14 @@
+name = "Vercel AI Gateway"
+kind = "gateway"
+website = "https://vercel.com/ai-gateway"
+docs = "https://vercel.com/docs/ai-gateway/sdks-and-apis/openai-chat-completions"
+format = "openai_chat"
+base_url = "https://ai-gateway.vercel.sh/v1"
+
+[auth]
+type = "api_key"
+env = ["AI_GATEWAY_API_KEY"]
+key_url = "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys"
+
+[models]
+list_path = "/models"

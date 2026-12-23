@@ -1,0 +1,15 @@
+name = "Inference.net"
+kind = "cloud"
+search = ["schematron"]
+website = "https://inference.net"
+docs = "https://docs.inference.net/inference/chat-completions"
+format = "openai_chat"
+base_url = "https://api.inference.net/v1"
+
+[auth]
+type = "api_key"
+env = ["INFERENCE_API_KEY"]
+key_url = "https://inference.net/dashboard/api-keys"
+
+[models]
+list_path = "/models"

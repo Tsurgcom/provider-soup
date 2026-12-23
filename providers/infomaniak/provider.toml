@@ -1,0 +1,17 @@
+name = "Infomaniak AI Services"
+kind = "cloud"
+search = ["euria"]
+website = "https://www.infomaniak.com/en/hosting/ai-services"
+docs = "https://developer.infomaniak.com/docs/api/post/2/ai/%7Bproduct_id%7D/openai/v1/chat/completions"
+format = "openai_chat"
+base_url = "https://api.infomaniak.com/2/ai/{product_id}/openai/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://manager.infomaniak.com/v3/ng/profile/user/token/list"
+
+[variables.product_id]
+prompt = "AI Services product ID"
+
+[models]
+list_path = "/models"

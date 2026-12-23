@@ -1,0 +1,19 @@
+name = "KoboldCpp"
+kind = "local"
+search = ["KoboldAI"]
+website = "https://github.com/LostRuins/koboldcpp"
+docs = "https://github.com/LostRuins/koboldcpp/wiki"
+format = "openai_chat"
+base_url = "{address}/v1"
+
+[auth]
+type = "api_key"
+env = ["KCPP_PASSWORD"]
+optional = true
+
+[variables.address]
+prompt = "Server address"
+default = "http://127.0.0.1:5001"
+
+[models]
+list_path = "/models"

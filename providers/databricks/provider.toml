@@ -1,0 +1,47 @@
+name = "Databricks"
+kind = "cloud"
+search = ["dbrx", "mosaic"]
+website = "https://www.databricks.com"
+docs = "https://docs.databricks.com/aws/en/ai-gateway/query-model-services"
+format = "openai_responses"
+base_url = "https://{workspace}/ai-gateway/mlflow/v1"
+
+[auth]
+type = "api_key"
+env = ["DATABRICKS_TOKEN"]
+
+[variables.workspace]
+prompt = "Workspace host, such as dbc-1234.cloud.databricks.com"
+
+[models]
+known = [
+    { id = "system.ai.claude-opus-5-6" },
+    { id = "system.ai.claude-sonnet-5-6" },
+    { id = "system.ai.claude-fable-5-2" },
+    { id = "system.ai.claude-haiku-5-5" },
+    { id = "system.ai.claude-opus-5-5" },
+    { id = "system.ai.claude-sonnet-5-5" },
+    { id = "system.ai.gpt-6-3-astra" },
+    { id = "system.ai.gpt-6-2-astra" },
+    { id = "system.ai.gpt-6-2-sol" },
+    { id = "system.ai.gpt-6-1-sol" },
+    { id = "system.ai.gpt-6-1-terra" },
+    { id = "system.ai.gpt-6-luna" },
+    { id = "system.ai.gpt-oss-120b" },
+    { id = "system.ai.gpt-oss-20b" },
+    { id = "system.ai.gemini-4-carbon" },
+    { id = "system.ai.gemini-4-neon" },
+    { id = "system.ai.gemini-4-hydrogen" },
+    { id = "system.ai.gemini-helium" },
+    { id = "system.ai.gemini-3-8-flash" },
+    { id = "system.ai.grok-4-7" },
+    { id = "system.ai.grok-4-6" },
+    { id = "system.ai.glm-5-4" },
+    { id = "system.ai.glm-5-3-flash" },
+    { id = "system.ai.kimi-k3-1-pro" },
+    { id = "system.ai.kimi-k3" },
+    { id = "system.ai.deepseek-v4-1-flash-1214" },
+    { id = "system.ai.amazon-ergo-1-0" },
+    { id = "system.ai.qwen35-122b-a10b" },
+    { id = "system.ai.llama-4-maverick" },
+]

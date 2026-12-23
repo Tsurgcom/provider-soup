@@ -1,0 +1,14 @@
+name = "GMI Cloud"
+kind = "cloud"
+website = "https://www.gmicloud.ai"
+docs = "https://docs.gmicloud.ai/inference-engine/api-reference/llm-api-reference"
+format = "openai_chat"
+base_url = "https://api.gmi-serving.com/v1"
+
+[auth]
+type = "api_key"
+env = ["GMI_API_KEY"]
+key_url = "https://console.gmicloud.ai/user-setting/api-keys"
+
+[models]
+list_path = "/models"

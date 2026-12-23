@@ -1,0 +1,15 @@
+name = "OpenAI"
+kind = "cloud"
+search = ["gpt", "chatgpt", "codex"]
+website = "https://openai.com"
+docs = "https://platform.openai.com/docs/api-reference"
+format = "openai_responses"
+base_url = "https://api.openai.com/v1"
+
+[auth]
+type = "api_key"
+env = ["OPENAI_API_KEY"]
+key_url = "https://platform.openai.com/api-keys"
+
+[models]
+list_path = "/models"

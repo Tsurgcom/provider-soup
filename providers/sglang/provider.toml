@@ -1,0 +1,18 @@
+name = "SGLang"
+kind = "local"
+search = ["LMSYS"]
+website = "https://www.sglang.io"
+docs = "https://docs.sglang.io/docs/basic_usage/openai_api_completions"
+format = "openai_chat"
+base_url = "{address}/v1"
+
+[auth]
+type = "api_key"
+optional = true
+
+[variables.address]
+prompt = "Server address"
+default = "http://127.0.0.1:30000"
+
+[models]
+list_path = "/models"

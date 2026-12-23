@@ -1,0 +1,13 @@
+name = "Neuralwatt"
+kind = "cloud"
+website = "https://www.neuralwatt.com"
+docs = "https://docs.neuralwatt.com/quickstart"
+format = "openai_chat"
+base_url = "https://api.neuralwatt.com/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://portal.neuralwatt.com/dashboard"
+
+[models]
+list_path = "/models"

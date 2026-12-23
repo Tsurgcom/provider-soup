@@ -1,0 +1,13 @@
+name = "Cline API"
+kind = "gateway"
+website = "https://cline.bot"
+docs = "https://docs.cline.bot/api/overview"
+format = "openai_chat"
+base_url = "https://api.cline.bot/api/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://app.cline.bot"
+
+[models]
+list_path = "/models"

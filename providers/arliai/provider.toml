@@ -1,0 +1,13 @@
+name = "ArliAI"
+kind = "cloud"
+website = "https://www.arliai.com"
+docs = "https://www.arliai.com/quick-start"
+format = "openai_chat"
+base_url = "https://api.arliai.com/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://www.arliai.com/account"
+
+[models]
+list_path = "/models"

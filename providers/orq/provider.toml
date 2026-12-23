@@ -1,0 +1,13 @@
+name = "Orq.ai"
+kind = "gateway"
+website = "https://orq.ai"
+docs = "https://docs.orq.ai/ai-gateway/features/openai-compatible-api"
+format = "openai_chat"
+base_url = "https://my.orq.ai/v3/router"
+
+[auth]
+type = "api_key"
+env = ["ORQ_API_KEY"]
+
+[models]
+list_path = "/models"

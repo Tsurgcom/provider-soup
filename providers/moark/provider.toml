@@ -1,0 +1,14 @@
+name = "Moark (Gitee AI)"
+kind = "cloud"
+search = ["oschina", "模力方舟", "码云"]
+website = "https://moark.com"
+docs = "https://moark.com/docs/products/apis/texts/text-generation"
+format = "openai_chat"
+base_url = "https://api.moark.com/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://moark.com/dashboard/tokens"
+
+[models]
+list_path = "/models"

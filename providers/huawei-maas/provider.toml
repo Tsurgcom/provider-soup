@@ -1,0 +1,17 @@
+name = "Huawei Cloud MaaS"
+kind = "cloud"
+search = ["pangu", "modelarts", "华为云", "盘古"]
+website = "https://www.huaweicloud.com/intl/en-us/product/modelarts.html"
+docs = "https://support.huaweicloud.com/intl/en-us/model-call-maas/model-call-021.html"
+format = "openai_chat"
+base_url = "https://api-ap-southeast-1.modelarts-maas.com/openai/v1"
+
+[auth]
+type = "api_key"
+env = ["MAAS_API_KEY"]
+
+[[models.known]]
+id = "glm-5.3"
+
+[[models.known]]
+id = "deepseek-v4.1-flash-1017"

@@ -1,0 +1,13 @@
+name = "Berget AI"
+kind = "cloud"
+website = "https://berget.ai"
+docs = "https://docs.berget.ai/quickstart"
+format = "openai_chat"
+base_url = "https://api.berget.ai/v1"
+
+[auth]
+type = "api_key"
+key_url = "https://console.berget.ai"
+
+[models]
+list_path = "/models"

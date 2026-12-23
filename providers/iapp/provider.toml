@@ -1,0 +1,20 @@
+name = "iApp OpenThai"
+kind = "cloud"
+search = ["chinda"]
+website = "https://iapp.co.th"
+docs = "https://iapp.co.th/en/docs/llm/openthai2p0"
+format = "openai_chat"
+base_url = "https://api.iapp.co.th/v3/llm/openthai2p0"
+
+[auth]
+type = "api_key"
+header = "apikey"
+prefix = ""
+key_url = "https://iapp.co.th/register"
+
+[[models.known]]
+id = "openthai2.0"
+context_window = 262144
+
+[request]
+rename = { max_completion_tokens = "max_tokens" }

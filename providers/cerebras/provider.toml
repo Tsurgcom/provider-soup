@@ -1,0 +1,14 @@
+name = "Cerebras"
+kind = "cloud"
+website = "https://www.cerebras.ai"
+docs = "https://inference-docs.cerebras.ai/resources/openai"
+format = "openai_chat"
+base_url = "https://api.cerebras.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["CEREBRAS_API_KEY"]
+key_url = "https://cloud.cerebras.ai"
+
+[models]
+list_path = "/models"

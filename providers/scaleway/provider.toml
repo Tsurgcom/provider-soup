@@ -1,0 +1,14 @@
+name = "Scaleway Generative APIs"
+kind = "cloud"
+website = "https://www.scaleway.com"
+docs = "https://www.scaleway.com/en/docs/generative-apis/api-cli/using-generative-apis/"
+format = "openai_chat"
+base_url = "https://api.scaleway.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["SCW_SECRET_KEY"]
+key_url = "https://console.scaleway.com"
+
+[models]
+list_path = "/models"

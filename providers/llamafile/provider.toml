@@ -1,0 +1,18 @@
+name = "llamafile"
+kind = "local"
+search = ["Mozilla"]
+website = "https://github.com/mozilla-ai/llamafile"
+docs = "https://docs.mozilla.ai/llamafile/using-llamafile/api"
+format = "openai_chat"
+base_url = "{address}/v1"
+
+[auth]
+type = "api_key"
+optional = true
+
+[variables.address]
+prompt = "Server address"
+default = "http://127.0.0.1:8080"
+
+[models]
+list_path = "/models"

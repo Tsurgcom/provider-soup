@@ -1,0 +1,14 @@
+name = "Together AI"
+kind = "cloud"
+website = "https://www.together.ai"
+docs = "https://docs.together.ai/docs/inference/openai-compatibility"
+format = "openai_chat"
+base_url = "https://api.together.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["TOGETHER_API_KEY"]
+key_url = "https://api.together.ai/settings/projects/~current/api-keys"
+
+[models]
+list_path = "/models"

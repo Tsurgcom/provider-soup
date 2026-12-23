@@ -1,0 +1,76 @@
+name = "Cloudflare AI Gateway"
+kind = "gateway"
+website = "https://www.cloudflare.com"
+docs = "https://developers.cloudflare.com/ai-gateway/usage/rest-api/"
+format = "openai_chat"
+base_url = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1"
+
+[auth]
+type = "api_key"
+env = ["CLOUDFLARE_API_TOKEN"]
+key_url = "https://dash.cloudflare.com/?to=/:account/settings/profile/api-tokens"
+
+[headers]
+cf-aig-gateway-id = "{gateway_id}"
+
+[variables.account_id]
+prompt = "Cloudflare account ID"
+env = ["CLOUDFLARE_ACCOUNT_ID"]
+
+[variables.gateway_id]
+prompt = "AI Gateway name"
+default = "default"
+
+[[models.known]]
+id = "openai/gpt-6.3-astra"
+
+[[models.known]]
+id = "openai/gpt-6.2-astra"
+
+[[models.known]]
+id = "openai/gpt-6.2-sol"
+
+[[models.known]]
+id = "openai/gpt-6-luna"
+
+[[models.known]]
+id = "anthropic/claude-opus-5.6"
+
+[[models.known]]
+id = "anthropic/claude-sonnet-5.6"
+
+[[models.known]]
+id = "anthropic/claude-haiku-5.5"
+
+[[models.known]]
+id = "google/gemini-4-argon"
+
+[[models.known]]
+id = "google/gemini-3.8-flash"
+
+[[models.known]]
+id = "xai/grok-4.7"
+
+[[models.known]]
+id = "deepseek/deepseek-v4.1-flash-1214"
+
+[[models.known]]
+id = "deepseek/deepseek-v4-pro"
+
+[[models.known]]
+id = "moonshotai/kimi-k3.1-pro"
+
+[[models.known]]
+id = "minimax/m4"
+
+[[models.known]]
+id = "alibaba/qwen3.8-max"
+
+[[models.known]]
+id = "@cf/moonshotai/kimi-k2.6"
+
+[[models.known]]
+id = "@cf/zai-org/glm-5.3"
+
+[[models.known]]
+id = "@cf/openai/gpt-oss-120b"

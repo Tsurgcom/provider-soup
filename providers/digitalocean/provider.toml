@@ -1,0 +1,14 @@
+name = "DigitalOcean Inference"
+kind = "cloud"
+website = "https://www.digitalocean.com"
+docs = "https://docs.digitalocean.com/products/inference/how-to/use-chat-completions-api/"
+format = "openai_chat"
+base_url = "https://inference.do-ai.run/v1"
+
+[auth]
+type = "api_key"
+env = ["MODEL_ACCESS_KEY", "DIGITALOCEAN_TOKEN"]
+key_url = "https://cloud.digitalocean.com/model-studio/manage-keys"
+
+[models]
+list_path = "/models"

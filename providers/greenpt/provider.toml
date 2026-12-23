@@ -1,0 +1,14 @@
+name = "GreenPT"
+kind = "cloud"
+website = "https://greenpt.ai"
+docs = "https://docs.greenpt.ai/"
+format = "openai_chat"
+base_url = "https://api.greenpt.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["GREENPT_API_KEY"]
+key_url = "https://account.greenpt.ai/api/keys"
+
+[models]
+list_path = "/models"

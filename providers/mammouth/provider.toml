@@ -1,0 +1,63 @@
+name = "Mammouth"
+kind = "gateway"
+search = ["mammoth"]
+website = "https://mammouth.ai"
+docs = "https://info.mammouth.ai/docs/api-quick-start/"
+format = "openai_chat"
+base_url = "https://api.mammouth.ai/v1"
+
+[auth]
+type = "api_key"
+env = ["MAMMOUTH_API_KEY"]
+key_url = "https://mammouth.ai/app/account/settings/api"
+
+[[models.known]]
+id = "mammouth-recommended"
+
+[[models.known]]
+id = "claude-opus-5-5"
+
+[[models.known]]
+id = "claude-sonnet-5-5"
+
+[[models.known]]
+id = "claude-haiku-5-5"
+
+[[models.known]]
+id = "gpt-6.2-astra"
+
+[[models.known]]
+id = "gpt-6.2-sol"
+
+[[models.known]]
+id = "gpt-6-luna"
+
+[[models.known]]
+id = "gemini-4-argon"
+
+[[models.known]]
+id = "gemini-4-hydrogen"
+
+[[models.known]]
+id = "grok-4.7"
+
+[[models.known]]
+id = "deepseek-v4.1-flash"
+
+[[models.known]]
+id = "deepseek-v4-pro"
+
+[[models.known]]
+id = "glm-5.3"
+
+[[models.known]]
+id = "kimi-k3.1-pro"
+
+[[models.known]]
+id = "mistral-large-4"
+
+[[models.known]]
+id = "muse-spark-open"
+
+[[models.known]]
+id = "qwen3.8-27b"

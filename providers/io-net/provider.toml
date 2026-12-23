@@ -1,0 +1,15 @@
+name = "io.net Intelligence"
+kind = "cloud"
+search = ["io intelligence"]
+website = "https://io.net"
+docs = "https://io.net/docs/reference/ai-models/get-started-with-io-intelligence-api"
+format = "openai_chat"
+base_url = "https://api.intelligence.io.solutions/api/v1"
+
+[auth]
+type = "api_key"
+env = ["IOINTELLIGENCE_API_KEY"]
+key_url = "https://ai.io.net/ai/api-keys"
+
+[models]
+list_path = "/models"

@@ -1,0 +1,15 @@
+name = "Modular Cloud"
+kind = "cloud"
+search = ["mojo", "max"]
+website = "https://www.modular.com"
+docs = "https://docs.modular.com/inference/text"
+format = "openai_chat"
+base_url = "https://api.modular.com/v1"
+
+[auth]
+type = "api_key"
+env = ["MODULAR_API_KEY"]
+key_url = "https://console.modular.com/api_keys"
+
+[models]
+list_path = "/models"

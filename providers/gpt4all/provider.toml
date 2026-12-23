@@ -1,0 +1,17 @@
+name = "GPT4All"
+kind = "local"
+search = ["Nomic"]
+website = "https://www.nomic.ai/gpt4all"
+docs = "https://docs.gpt4all.io/gpt4all_api_server/home.html"
+format = "openai_chat"
+base_url = "{address}/v1"
+
+[auth]
+type = "none"
+
+[variables.address]
+prompt = "Server address"
+default = "http://127.0.0.1:4891"
+
+[models]
+list_path = "/models"
