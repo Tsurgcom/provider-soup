@@ -275,7 +275,7 @@ fn a_key_goes_to_the_file_when_there_is_no_keychain() {
     let saved = connect(&[]);
     assert_eq!(code(&saved), 0, "{}", all(&saved));
     let said = all(&saved);
-    assert!(said.contains("No keychain can be found, so"), "{said}");
+    assert!(said.contains("No keychain can be used here, so"), "{said}");
     assert!(said.contains("credentials.toml"), "{said}");
     let status = home.status();
     let providers = status["providers"].as_array().unwrap();

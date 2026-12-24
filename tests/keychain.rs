@@ -2,8 +2,12 @@ use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
+#[cfg(target_os = "linux")]
+use keyring::Error;
 use provider_soup::config::ProviderConfig;
 use provider_soup::credentials::{Credentials, Place};
+#[cfg(target_os = "linux")]
+use provider_soup::keychain::trouble;
 use provider_soup::keychain::{Keychain, Trouble};
 use provider_soup::registry::Registry;
 use provider_soup::server::{App, serve};
@@ -27,6 +31,7 @@ struct Fake {
     stuck: AtomicBool,
     garbles: AtomicBool,
     reads: AtomicUsize,
+    asks: AtomicUsize,
 }
 
 impl Fake {
@@ -39,6 +44,7 @@ impl Fake {
     }
 
     fn state(&self) -> Result<(), Trouble> {
+        self.asks.fetch_add(1, Ordering::SeqCst);
         while self.stuck.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -353,6 +359,123 @@ fn a_key_leaves_the_file_only_once_the_keychain_has_it() {
         assert_eq!(keychain.secrets(), [KEY]);
         assert!(!folder.text().contains(KEY));
         assert!(!folder.text().contains("leftovers"));
+    }
+}
+
+#[test]
+fn a_keychain_that_cannot_save_here_leads_to_the_file_unless_it_was_chosen() {
+    for (trouble, advice) in [
+        (Trouble::Absent, "Start one"),
+        (Trouble::Unattended, "Unlock it"),
+    ] {
+        let (folder, keychain) = (Folder::new(), Arc::new(Fake::default()));
+        let credentials = folder.open(&keychain);
+        keychain.fail(trouble);
+
+        let chosen = credentials.clone().saving_in(Place::Keychain, true);
+        let error = chosen.set_key("acme", KEY).unwrap_err();
+        assert_eq!(error.code, "keychain");
+        assert!(error.message.contains(advice), "{error}");
+        assert!(!folder.text().contains(KEY));
+        assert!(!credentials.is_connected("acme", &acme()));
+
+        credentials.set_key("acme", KEY).unwrap();
+        assert!(folder.text().contains(KEY));
+        assert!(!folder.text().contains("keychain"), "{}", folder.text());
+        assert_eq!(credentials.place("acme", &acme()), Some(Place::File));
+
+        keychain.recover();
+        assert_eq!(credentials.move_to_keychain().unwrap(), 1);
+        assert_eq!(keychain.secrets(), [KEY]);
+        assert!(!folder.text().contains(KEY));
+        assert!(credentials.remove("acme").unwrap());
+    }
+}
+
+#[test]
+fn a_replaced_key_is_still_deleted_after_a_new_one_went_to_the_file() {
+    let (folder, keychain) = (Folder::new(), Arc::new(Fake::default()));
+    let credentials = folder.open(&keychain);
+    credentials.set_key("acme", "sk-old").unwrap();
+    keychain.fail(Trouble::Unattended);
+    credentials.set_key("acme", KEY).unwrap();
+    assert_eq!(credentials.key("acme", &acme()).as_deref(), Some(KEY));
+    assert_eq!(keychain.secrets(), ["sk-old"]);
+    keychain.recover();
+    assert_eq!(credentials.move_to_keychain().unwrap(), 1);
+    assert_eq!(keychain.secrets(), [KEY]);
+}
+
+#[test]
+fn a_move_asks_a_locked_keychain_once_and_leaves_the_keys() {
+    for trouble in [Trouble::Locked, Trouble::Unattended] {
+        let (folder, keychain) = (Folder::new(), Arc::new(Fake::default()));
+        let plain = folder.plain();
+        plain.set_key("acme", KEY).unwrap();
+        plain.set_key("other", "sk-other").unwrap();
+        keychain.fail(trouble);
+        let credentials = folder.open(&keychain);
+        for asked in 1..=3 {
+            let error = credentials.move_to_keychain().unwrap_err();
+            assert_eq!(error.code, "keychain");
+            assert!(error.message.contains("Keys stay in"), "{error}");
+            assert_eq!(keychain.asks.load(Ordering::SeqCst), asked);
+        }
+        assert!(folder.text().contains(KEY) && folder.text().contains("sk-other"));
+        keychain.recover();
+        assert_eq!(credentials.move_to_keychain().unwrap(), 2);
+        assert!(!folder.text().contains("leftovers"), "{}", folder.text());
+    }
+}
+
+#[tokio::test]
+async fn a_keychain_that_cannot_ask_for_its_password_says_what_helps() {
+    let (folder, keychain) = (Folder::new(), Arc::new(Fake::default()));
+    folder.open(&keychain).set_key("acme", KEY).unwrap();
+    keychain.fail(Trouble::Unattended);
+    let credentials = folder.open(&keychain);
+    let error = credentials.load("acme", &acme(), WAIT).await.unwrap_err();
+    assert!(error.message.contains("could not ask"), "{error}");
+    assert!(error.message.contains("Unlock it, or save"), "{error}");
+    assert!(error.message.contains("--store file"), "{error}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_dismissed_prompt_is_not_taken_for_a_missing_keychain() {
+    let locked = "zbus error: org.freedesktop.Secret.Error.IsLocked: Cannot create an item in a locked collection";
+    let cases = [
+        (Error::PlatformFailure(locked.into()), true, Trouble::Locked),
+        (
+            Error::PlatformFailure(locked.into()),
+            false,
+            Trouble::Unattended,
+        ),
+        (
+            Error::NoStorageAccess("SS error: prompt dismissed".into()),
+            true,
+            Trouble::Locked,
+        ),
+        (
+            Error::NoStorageAccess("SS error: prompt dismissed".into()),
+            false,
+            Trouble::Unattended,
+        ),
+        (
+            Error::NoStorageAccess("SS error: result not returned from SS API".into()),
+            true,
+            Trouble::Absent,
+        ),
+        (
+            Error::PlatformFailure("no secret service provider".into()),
+            true,
+            Trouble::Absent,
+        ),
+        (Error::NoEntry, true, Trouble::Missing),
+    ];
+    for (error, has_screen, expected) in cases {
+        let text = format!("{error} {has_screen}");
+        assert_eq!(trouble(error, has_screen), expected, "{text}");
     }
 }
 

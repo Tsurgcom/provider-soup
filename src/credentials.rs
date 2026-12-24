@@ -199,13 +199,14 @@ impl Credentials {
     pub fn usual_place(&self) -> Result<Place, Trouble> {
         match self.vault.keychain().and_then(Keychain::probe) {
             Ok(()) => Ok(Place::Keychain),
-            Err(Trouble::Absent | Trouble::Off) => Ok(Place::File),
+            Err(trouble) if trouble.is_lasting() => Ok(Place::File),
             Err(trouble) => Err(trouble),
         }
     }
 
     /// The same store, saving secrets in `place` from now on. When the user `chose` the place,
-    /// their secrets are never moved to another one.
+    /// their secrets are never moved to another one. Otherwise a keychain that turns out to be
+    /// unusable here leads to the file.
     #[must_use]
     pub fn saving_in(mut self, place: Place, chose: bool) -> Self {
         self.place = place;
@@ -259,7 +260,11 @@ impl Credentials {
             let connect = format!("provider-soup connect {id}");
             let (status, advice) = match trouble {
                 Trouble::Missing => (401, format!("Connect it again with: {connect}")),
-                Trouble::Locked => (503, "Unlock it and try again.".into()),
+                Trouble::Locked => (503, trouble.advice().into()),
+                Trouble::Unattended => (
+                    503,
+                    format!("Unlock it, or save the key in a file with: {connect} --store file"),
+                ),
                 _ => (
                     503,
                     format!("Save the key in a file with: {connect} --store file"),
@@ -430,7 +435,7 @@ impl Credentials {
     /// Returns why some of them stay in the file, where they still work.
     pub fn move_to_keychain(&self) -> Result<usize, Error> {
         let lock = self.lock()?;
-        let _ = self.clean_up(&lock);
+        let cleaned = self.clean_up(&lock);
         let entries = read(&lock.path)?.entries;
         let plain = entries
             .iter()
@@ -447,8 +452,15 @@ impl Credentials {
                     format!("Keys stay in {path} for now: {trouble}."),
                 )
             };
-            if at == 0 && self.usual_place().map_err(stay)? == Place::File {
-                return Ok(0);
+            if at == 0 {
+                if self.usual_place().map_err(stay)? == Place::File {
+                    return Ok(0);
+                }
+                if let Err(trouble) = &cleaned
+                    && (*trouble == Trouble::Locked || trouble.is_lasting())
+                {
+                    return Err(stay(trouble.clone()));
+                }
             }
             moved += secrets.len();
             let saved = self.save_in_keychain(&lock, id, secrets, |entries| {
@@ -604,30 +616,38 @@ impl Credentials {
     fn save(&self, id: &str, secrets: Vec<(Slot, String)>) -> Result<(), Error> {
         let lock = self.lock()?;
         let keep_in = self.chosen.then_some(self.place);
-        match self.place {
-            Place::File => {
-                self.write(&lock, |entries| {
-                    let entry = self.edit(entries, id);
-                    entry.keep_in = keep_in;
-                    for (slot, secret) in secrets {
-                        entry.save(slot, Place::File, secret);
-                    }
-                    true
-                })?;
-            }
-            Place::Keychain => {
-                let saved = self.save_in_keychain(&lock, id, secrets, |entries| {
-                    let entry = self.edit(entries, id);
-                    entry.keep_in = keep_in;
-                    entry
-                });
-                saved?.map_err(|trouble| {
-                    let text = format!("The key could not be saved in the keychain: {trouble}.");
-                    Error::new(503, "keychain", text)
-                })?;
+        let mut usable = true;
+        if self.place == Place::Keychain {
+            let saved = self.save_in_keychain(&lock, id, secrets.clone(), |entries| {
+                let entry = self.edit(entries, id);
+                entry.keep_in = keep_in;
+                entry
+            })?;
+            match saved {
+                Ok(()) => {
+                    let _ = self.clean_up(&lock);
+                    return Ok(());
+                }
+                Err(trouble) if self.chosen || !trouble.is_lasting() => {
+                    let advice = trouble.advice();
+                    let text =
+                        format!("The key could not be saved in the keychain: {trouble}. {advice}");
+                    return Err(Error::new(503, "keychain", text));
+                }
+                Err(_) => usable = false,
             }
         }
-        let _ = self.clean_up(&lock);
+        self.write(&lock, |entries| {
+            let entry = self.edit(entries, id);
+            entry.keep_in = keep_in;
+            for (slot, secret) in secrets {
+                entry.save(slot, Place::File, secret);
+            }
+            true
+        })?;
+        if usable {
+            let _ = self.clean_up(&lock);
+        }
         Ok(())
     }
 
@@ -647,9 +667,14 @@ impl Credentials {
             leftovers.extend(named.iter().map(|(_, name, _)| name.clone()));
             true
         })?;
+        let mut refused: HashSet<&String> = named.iter().map(|(_, name, _)| name).collect();
         let saved = self.vault.keychain().and_then(|keychain| {
             named.iter().try_for_each(|(_, name, secret)| {
-                keychain.set(name, secret)?;
+                let set = keychain.set(name, secret);
+                if !set.as_ref().is_err_and(Trouble::is_lasting) {
+                    refused.remove(name);
+                }
+                set?;
                 if keychain.get(name)? == *secret {
                     Ok(())
                 } else {
@@ -658,7 +683,9 @@ impl Credentials {
             })
         });
         if let Err(trouble) = saved {
-            if trouble != Trouble::Locked {
+            if trouble.is_lasting() {
+                self.forget_leftovers(lock, &refused)?;
+            } else if trouble != Trouble::Locked {
                 let _ = self.clean_up(lock);
             }
             return Ok(Err(trouble));
@@ -687,18 +714,23 @@ impl Credentials {
             gone.insert(name);
             Ok(())
         });
-        if !gone.is_empty() {
-            self.write(lock, |entries| {
-                entries.retain(|_, entry| {
-                    let forgotten = entry.is_forgotten();
-                    entry.keychain_leftovers.retain(|name| !gone.contains(name));
-                    !forgotten || !entry.keychain_leftovers.is_empty()
-                });
-                true
-            })
-            .map_err(failed)?;
-        }
+        self.forget_leftovers(lock, &gone).map_err(failed)?;
         result
+    }
+
+    fn forget_leftovers(&self, lock: &Locked, gone: &HashSet<&String>) -> Result<(), Error> {
+        if gone.is_empty() {
+            return Ok(());
+        }
+        self.write(lock, |entries| {
+            entries.retain(|_, entry| {
+                let forgotten = entry.is_forgotten();
+                entry.keychain_leftovers.retain(|name| !gone.contains(name));
+                !forgotten || !entry.keychain_leftovers.is_empty()
+            });
+            true
+        })
+        .map(drop)
     }
 }
 

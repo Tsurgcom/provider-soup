@@ -40,7 +40,7 @@ const STATE_FILE: &str = "server.json";
 const WEB: &str = "/control/web";
 const LOG_FILE: &str = "server.log";
 const KEY_STORE: &str = "PROVIDER_SOUP_KEY_STORE";
-const IN_A_FILE: &str = "add --store file to save the key in a file only you can read.";
+const IN_A_FILE: &str = "Or add --store file to save the key in a file only you can read.";
 const UNSAVED_KEY: &str = "provider-soup-key";
 const MAX_KEY_BYTES: u64 = 64 * 1024;
 const KEYCHAIN_TIMEOUT: Duration = Duration::from_secs(60);
@@ -419,20 +419,19 @@ fn place_for_key(credentials: Credentials, wanted: Option<Place>) -> Outcome<Cre
     if wanted == Some(Place::File) {
         return Ok(credentials.saving_in(Place::File, true));
     }
-    let not_saved = |trouble: Trouble, advice: &str| {
+    let not_saved = |trouble: Trouble| {
+        let advice = trouble.advice();
         failed(format!(
-            "Nothing was saved, because {trouble}. {advice}{IN_A_FILE}"
+            "Nothing was saved, because {trouble}. {advice} {IN_A_FILE}"
         ))
     };
     match credentials.usual_place() {
         Ok(Place::File) if wanted.is_some() && key_store()? == Some(Place::File) => {
-            Err(not_saved(Trouble::Off, "Unset it, or "))
+            Err(not_saved(Trouble::Off))
         }
-        Ok(Place::File) if wanted.is_some() => {
-            Err(not_saved(Trouble::Absent, "Unlock or start one, or "))
-        }
+        Ok(Place::File) if wanted.is_some() => Err(not_saved(Trouble::Absent)),
         Ok(place) => Ok(credentials.saving_in(place, wanted.is_some())),
-        Err(trouble) => Err(not_saved(trouble, "Unlock it and try again, or ")),
+        Err(trouble) => Err(not_saved(trouble)),
     }
 }
 
@@ -1121,10 +1120,7 @@ async fn connect(
         credentials
     };
     let not_saved = |why: Error| match why.code.as_str() {
-        "keychain" => failed(format!(
-            "{} Unlock it and try again, or {IN_A_FILE}",
-            why.message
-        )),
+        "keychain" => failed(format!("{} {IN_A_FILE}", why.message)),
         _ => why.into(),
     };
     if let Some(key) = &new_key {
@@ -1156,7 +1152,7 @@ async fn connect(
         text.push_str(&match place {
             Place::Keychain => "Its key is in the keychain.\n".to_owned(),
             Place::File if secret && store.is_none() && key_store()?.is_none() => {
-                format!("No keychain can be found, so its key is {file}.\n")
+                format!("No keychain can be used here, so its key is {file}.\n")
             }
             Place::File => format!("Its key is {file}.\n"),
         });
@@ -1725,6 +1721,7 @@ async fn serve(home: &Home, web: Web, background: bool) -> Outcome {
         Ok(moved) => say(&format!(
             "Moved {moved} keys from the file to the keychain."
         )),
+        Err(problem) if problem.code == "keychain" => say(&problem.message),
         Err(problem) => warn(&problem.message),
     });
     let on = Listening {

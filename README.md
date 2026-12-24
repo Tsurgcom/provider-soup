@@ -101,11 +101,11 @@ This sets up a service for your user, without `sudo`: a systemd user unit on Lin
 
 ### Where keys are kept
 
-`connect` saves keys in the keychain: the macOS Keychain, or the Secret Service on Linux, which GNOME Keyring, KWallet and KeePassXC provide. When no keychain can be found, as on most servers, it saves them in `~/.config/provider-soup/credentials.toml`, which only your user can read, and says so. `status` shows where each key is.
+`connect` saves keys in the keychain: the macOS Keychain, or the Secret Service on Linux, which GNOME Keyring, KWallet and KeePassXC provide. When there is no keychain, or it is locked and can't show its password prompt, as on most servers, it saves them in `~/.config/provider-soup/credentials.toml`, which only your user can read, and says so. `status` shows where each key is.
 
 - To choose, add `--store keychain` or `--store file` to `connect`, or set `PROVIDER_SOUP_KEY_STORE` to `keychain` or `file` where provider-soup runs.
-- When the keychain is locked, `connect` saves nothing and says why. Requests that need a key wait up to 30 seconds for you to unlock it and then fail with an error that says so. The next request after you unlock it works without a restart.
-- Keys an older version saved in the file move to the keychain when provider-soup starts, except those you saved with `--store file`. Version 0.1 can't read them there: if you go back to it, connect your providers again.
+- When you don't unlock a locked keychain, `connect` saves nothing and says why. Requests that need a key wait up to 30 seconds for you to unlock it and then fail with an error that says so. The next request after you unlock it works without a restart.
+- Keys in the file move to the keychain the next time provider-soup starts and can use it, except those you saved with `--store file`. Version 0.1 can't read them there: if you go back to it, connect your providers again.
 
 ## Use it from Borril
 

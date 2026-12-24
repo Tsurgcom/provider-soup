@@ -14,6 +14,8 @@ pub const SERVICE: &str = "borril-provider-soup";
 const PROBE: &str = "probe";
 const PROBE_WAIT: Duration = Duration::from_secs(5);
 const WAIT: Duration = Duration::from_secs(60);
+const NO_KEYRING: &str = "result not returned";
+const IS_LOCKED: &str = "org.freedesktop.Secret.Error.IsLocked";
 
 /// Why a keychain could not do what it was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,10 +26,29 @@ pub enum Trouble {
     Off,
     /// It is locked, or did not answer in time.
     Locked,
+    /// It is locked, and there is no screen on which it could ask for its password.
+    Unattended,
     /// It has no such entry.
     Missing,
     /// It failed for another reason.
     Failed(String),
+}
+
+impl Trouble {
+    /// Whether there is no keychain that could be used here, not even after asking the user.
+    pub fn is_lasting(&self) -> bool {
+        matches!(self, Self::Absent | Self::Off | Self::Unattended)
+    }
+
+    /// What the user can do to use the keychain after all.
+    pub fn advice(&self) -> &'static str {
+        match self {
+            Self::Absent => "Start one and try again.",
+            Self::Off => "Unset it and try again.",
+            Self::Locked | Self::Unattended => "Unlock it and try again.",
+            Self::Missing | Self::Failed(_) => "Try again.",
+        }
+    }
 }
 
 impl fmt::Display for Trouble {
@@ -36,6 +57,9 @@ impl fmt::Display for Trouble {
             Self::Absent => f.write_str("no keychain can be found"),
             Self::Off => f.write_str("PROVIDER_SOUP_KEY_STORE turns the keychain off"),
             Self::Locked => f.write_str("the keychain is locked or did not answer"),
+            Self::Unattended => {
+                f.write_str("the keychain is locked and could not ask for its password")
+            }
             Self::Missing => f.write_str("the keychain no longer has it"),
             Self::Failed(why) => write!(f, "the keychain failed: {why}"),
         }
@@ -98,7 +122,7 @@ impl SystemKeychain {
             let _ = sender.send(answer);
         });
         match answer.recv_timeout(wait) {
-            Ok(answer) => answer.map_err(trouble),
+            Ok(answer) => answer.map_err(|error| trouble(error, has_screen())),
             Err(_) => {
                 given_up.store(true, Ordering::SeqCst);
                 Err(Trouble::Locked)
@@ -107,11 +131,30 @@ impl SystemKeychain {
     }
 }
 
-fn trouble(error: keyring::Error) -> Trouble {
+fn has_screen() -> bool {
+    let set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    set("WAYLAND_DISPLAY") || set("DISPLAY")
+}
+
+/// What an error of the `keyring` crate means. `has_screen` says whether a Linux keychain can
+/// ask the user to unlock it.
+pub fn trouble(error: keyring::Error, has_screen: bool) -> Trouble {
+    let linux = cfg!(target_os = "linux");
+    let locked = if linux && !has_screen {
+        Trouble::Unattended
+    } else {
+        Trouble::Locked
+    };
     match error {
         keyring::Error::NoEntry => Trouble::Missing,
-        keyring::Error::NoStorageAccess(_) => Trouble::Locked,
-        keyring::Error::PlatformFailure(_) if cfg!(target_os = "linux") => Trouble::Absent,
+        keyring::Error::NoStorageAccess(why) if linux && why.to_string().contains(NO_KEYRING) => {
+            Trouble::Absent
+        }
+        keyring::Error::NoStorageAccess(_) => locked,
+        keyring::Error::PlatformFailure(why) if linux && why.to_string().contains(IS_LOCKED) => {
+            locked
+        }
+        keyring::Error::PlatformFailure(_) if linux => Trouble::Absent,
         keyring::Error::Ambiguous(_) => Trouble::Failed("it has the entry twice".into()),
         keyring::Error::BadEncoding(_) => Trouble::Failed("the entry is not text".into()),
         other => Trouble::Failed(other.to_string()),
