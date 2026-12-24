@@ -331,6 +331,29 @@ impl Credentials {
         variable(self.entry(id, config), name, config, true)
     }
 
+    /// The environment variables that connected provider `id` takes its key and values from,
+    /// because they are not saved.
+    pub fn borrowed(&self, id: &str, config: &ProviderConfig) -> Vec<String> {
+        if !self.is_connected(id, config) {
+            return Vec::new();
+        }
+        let entry = self.entry(id, config).unwrap_or_default();
+        let key = match &config.auth {
+            Auth::ApiKey { env, .. } if entry.key.is_none() && entry.keychain_key.is_none() => {
+                Some(env)
+            }
+            _ => None,
+        };
+        let unsaved = config.variables.iter().filter(|(name, _)| {
+            !entry.variables.contains_key(*name) && !entry.keychain_variables.contains_key(*name)
+        });
+        key.into_iter()
+            .chain(unsaved.map(|(_, variable)| &variable.env))
+            .filter_map(|names| set_in_environment(names))
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
     /// Whether what is stored for provider `id` was given for another address than the one in
     /// its file, and is therefore not used.
     pub fn address_changed(&self, id: &str, config: &ProviderConfig) -> bool {
@@ -844,9 +867,12 @@ fn usable(what: &str, value: &str) -> Result<String, Error> {
 }
 
 fn from_environment(names: &[String]) -> Option<String> {
+    set_in_environment(names).map(|(_, value)| value)
+}
+
+fn set_in_environment(names: &[String]) -> Option<(&String, String)> {
     names
         .iter()
-        .filter_map(|name| std::env::var(name).ok())
-        .map(|value| value.trim().to_owned())
-        .find(|value| !value.is_empty())
+        .filter_map(|name| Some((name, std::env::var(name).ok()?.trim().to_owned())))
+        .find(|(_, value)| !value.is_empty())
 }

@@ -115,6 +115,45 @@ fn a_completion_problem_does_not_fail_the_installation() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn an_update_restarts_an_enabled_service_and_no_other() {
+    let folder = Folder::new("service");
+    folder.release();
+    let tools = folder.0.join("tools");
+    let calls = folder.0.join("calls");
+    fs::create_dir_all(&tools).unwrap();
+    let fake = format!("#!/bin/sh\necho \"$*\" >>'{}'\n", calls.display());
+    let written = Command::new("sh")
+        .args(["-c", r#"printf %s "$2" >"$1" && chmod 755 "$1""#, "sh"])
+        .arg(tools.join("systemctl"))
+        .arg(fake)
+        .status()
+        .unwrap();
+    assert!(written.success());
+    let path = format!("{}:{}", tools.display(), std::env::var("PATH").unwrap());
+    let install = || {
+        let ran = folder.install_from("/bin/sh").env("PATH", &path).output();
+        let ran = ran.unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+        String::from_utf8(ran.stdout).unwrap()
+    };
+    let advice = "provider-soup stop, then provider-soup start";
+
+    assert!(!install().contains(advice));
+    let units = folder.0.join("home/.config/systemd/user");
+    fs::create_dir_all(&units).unwrap();
+    let unit = units.join("provider-soup.service");
+    fs::write(&unit, "[Service]\nExecStart=/bin/true\n").unwrap();
+    assert!(install().contains(advice));
+    assert!(!calls.exists());
+
+    fs::write(&unit, "# Written by provider-soup enable.\n").unwrap();
+    assert!(!install().contains(advice));
+    let calls = fs::read_to_string(calls).unwrap();
+    assert_eq!(calls, "--user try-restart provider-soup.service\n");
+}
+
 #[test]
 fn the_installer_refuses_a_download_that_does_not_match() {
     let folder = Folder::new("bad");

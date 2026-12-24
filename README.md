@@ -63,12 +63,13 @@ The API is at `http://127.0.0.1:8790/v1`. Open <http://127.0.0.1:8790/> for a pa
 | `provider-soup disconnect PROVIDER` | Forgets it |
 | `provider-soup models` | Lists the models of the connected providers and what they cost |
 | `provider-soup start`, `stop` | Runs it in the background, and stops it |
+| `provider-soup enable`, `disable` | Starts it now and whenever you log in, and undoes both |
 | `provider-soup close` | Closes the web address and keeps running for Borril |
 | `provider-soup serve` | Runs it in this terminal |
 | `provider-soup status` | Shows whether it is running, what is connected and what is wrong |
 | `provider-soup completions SHELL` | Prints a script that completes commands with Tab |
 
-`connect` and `disconnect` also take a provider's name. `start` and `serve` take `--port N`. `providers`, `models` and `status` take `--json`. `models --sort price` lists the cheapest input first. Commands exit with 0 for success, 1 for failure, 2 for wrong usage and 130 when you cancel.
+`connect` and `disconnect` also take a provider's name. `start`, `enable` and `serve` take `--port N`, or `--no-web` to open no web address. `providers`, `models` and `status` take `--json`. `models --sort price` lists the cheapest input first. Commands exit with 0 for success, 1 for failure, 2 for wrong usage and 130 when you cancel.
 
 In a script, send the key on standard input:
 
@@ -83,6 +84,20 @@ provider-soup connect ollama --set address=http://127.0.0.1:11434
 ```
 
 A built-in provider that needs a key also counts as connected when its usual environment variable, such as `OPENAI_API_KEY`, is set where provider-soup runs. `status` names the variable.
+
+### Start it when you log in
+
+```sh
+provider-soup enable
+```
+
+This sets up a service for your user, without `sudo`: a systemd user unit on Linux, a launchd agent on macOS. It starts provider-soup now and at every login, and again after a crash. It replaces one you started yourself and keeps its port. `provider-soup disable` stops it and removes the service.
+
+- `provider-soup stop` stops it until the next login, or until something starts it. Borril starts it when it needs it.
+- On Linux it runs while you are logged in. `loginctl enable-linger` makes it run from startup and after you log out.
+- The service doesn't see the variables of your terminal, such as `OPENAI_API_KEY` or `HTTPS_PROXY`. `enable` names each provider whose key comes from one: save that key with `provider-soup connect`.
+- There is one service per user. It uses the settings folder that `PROVIDER_SOUP_HOME` named when you ran `enable`.
+- Where systemd doesn't run for your user, as in most containers, `enable` changes nothing and says so. Use `provider-soup start` there.
 
 ### Where keys are kept
 
@@ -212,6 +227,26 @@ price_updates = false
 ```
 
 The web page also estimates what each provider has cost since provider-soup started, from the tokens it reported. It says "at least" when part of the use had no known price or long prompts may have cost more. These are estimates: the provider's bill decides.
+
+## Update and uninstall
+
+To update, run the [installer](#install) again. It restarts the service if you use it. Otherwise run `provider-soup stop` and `provider-soup start`.
+
+To uninstall, first turn off the service, stop the server and remove your keys from the keychain:
+
+```sh
+provider-soup disable
+provider-soup stop
+provider-soup disconnect openai
+```
+
+Repeat the last command for every provider that `provider-soup status` shows. Then delete the program, the completion scripts and the settings:
+
+```sh
+rm -f ~/.local/bin/provider-soup
+rm -f ~/.local/share/bash-completion/completions/provider-soup ~/.config/fish/completions/provider-soup.fish
+rm -r ~/.config/provider-soup
+```
 
 ## Security
 

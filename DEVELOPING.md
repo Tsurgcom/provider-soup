@@ -35,6 +35,20 @@ Exactly one server runs for each settings folder: it holds a lock on `server.jso
 - A background server without a web address stops after 30 minutes without an open connection (`Limits::idle`). Its counters are lost then. A client starts it again when the socket is missing, refuses the connection or closes it before any answer.
 - Servers from before the socket hold a lock on `server-<port>.json`. `status` calls them outdated, and `start` stops them, lets running answers finish, and takes over their port.
 
+## The service
+
+`enable` writes a systemd user unit, `~/.config/systemd/user/provider-soup.service`, or a launchd agent, `~/Library/LaunchAgents/com.borril.provider-soup.plist`, which runs `serve`. `service.rs` writes the file and calls `systemctl --user` or `launchctl`; `cli.rs` decides when.
+
+- **Whose file it is.** A file without provider-soup's first comment is never changed or deleted. Nor is one with another `PROVIDER_SOUP_HOME`: that service belongs to another settings folder, and to this one it is off.
+- **One server.** `enable` holds the same lock as `start`, writes the file, stops the running server, starts the service and waits until its socket answers. If that fails it puts the previous file back, or removes the new one.
+- **Restarts.** The manager starts it again only after it exits with a failure. SIGTERM makes `serve` exit with 0, so `stop` holds until the next login or `start`. systemd gives up after 5 failures within a minute. When it stops the service, running answers have 30 seconds to finish.
+- **`start` with the service on** starts the service. Only when the manager can't be reached does it start a background server.
+- **The program's path** is the one the user ran, with its symbolic links, so that it survives an update.
+- **No key is ever written to the file.** It holds `PROVIDER_SOUP_HOME`, and `PROVIDER_SOUP_KEY_STORE` when that is set.
+- The service has no idle limit, because it runs `serve` without `--background`.
+
+The tests put a fake `systemctl` or `launchctl` first in `PATH`. Never run `enable` from a build with your own home folder.
+
 ## Providers are data
 
 Each provider is one folder, `providers/<id>/`, holding one `provider.toml`. `src/config.rs` defines the format and is the reference for it. Users add or replace providers with the same layout in `~/.config/provider-soup/providers/`. A provider never needs Rust code unless it has its own API format or sign-in.
@@ -168,4 +182,4 @@ fn page(app: &App, models: &[Model]) -> String                           // HTML
 
 HTTP API: `POST /v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/messages/count_tokens` (only for providers with the Anthropic API), `/v1beta/models/{model}:generateContent` and `:streamGenerateContent`; `GET /v1/models`, `/v1/models/{id}`, `/v1beta/models`, `/v1beta/models/{id}`, `/health`, `/`. `GET /v1/models` also has `"unavailable": [{"provider", "message"}]` when a provider could not list its models. It and `GET /v1/models/{id}` give a model with a known price `"pricing": {"input", "output", "cache_read", "cache_write", "long_context", "source"}`, without the parts that are unknown; `long_context` is there only when true. The Gemini calls also work under `/v1`. A client that sends `x-goog-api-client` or `x-goog-api-key` gets models and errors in Gemini's shape there.
 
-Commands: `provider-soup providers [--json]`, `connect [PROVIDER]`, `disconnect PROVIDER`, `models [--json]`, `serve [--port N | --no-web]`, `start [--port N | --no-web]`, `close`, `stop`, `status [--json]`, `completions SHELL`. The completion scripts hold the providers' IDs of the moment they were printed. `status --json` prints `{"running": bool, "outdated": bool, "socket": "/home/ada/.config/provider-soup/run/provider-soup.sock", "url": "http://127.0.0.1:8790/v1", "version": "0.1.0", "providers": [{"id", "name", "connected", "key_from", "key_in"}]}`. `key_from` names the environment variable the key comes from, and `key_in` is `keychain`, `file` or null.
+Commands: `provider-soup providers [--json]`, `connect [PROVIDER]`, `disconnect PROVIDER`, `models [--json]`, `serve [--port N | --no-web]`, `start [--port N | --no-web]`, `enable [--port N | --no-web]`, `disable`, `close`, `stop`, `status [--json]`, `completions SHELL`. The completion scripts hold the providers' IDs of the moment they were printed. `status --json` prints `{"running": bool, "at_login": bool, "outdated": bool, "socket": "/home/ada/.config/provider-soup/run/provider-soup.sock", "url": "http://127.0.0.1:8790/v1", "version": "0.1.0", "providers": [{"id", "name", "connected", "key_from", "key_in"}]}`. `key_from` names the environment variable the key comes from, and `key_in` is `keychain`, `file` or null. `at_login` is true when the service of this settings folder is on.

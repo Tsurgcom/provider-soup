@@ -8,6 +8,7 @@ use crate::models::Model;
 use crate::registry::Registry;
 use crate::router::settings_problem;
 use crate::server::{self, App, Listening};
+use crate::service::{Found, Job, Manager, Service};
 use crate::socket::{self, Socket};
 use crate::{models, paths, upstream};
 use clap::builder::PossibleValuesParser;
@@ -114,6 +115,13 @@ enum Command {
     Close,
     /// Stop it, however it was started
     Stop,
+    /// Start it now and whenever you log in
+    Enable {
+        #[command(flatten)]
+        web: Web,
+    },
+    /// Stop it and no longer start it when you log in
+    Disable,
     /// Show whether it is running and what is connected
     Status {
         /// Print JSON
@@ -142,6 +150,13 @@ struct Web {
 impl Web {
     fn wanted(self) -> Option<u16> {
         (!self.no_web).then(|| self.port.unwrap_or(DEFAULT_PORT))
+    }
+
+    fn args(self) -> Vec<String> {
+        match self.wanted() {
+            Some(port) => vec!["--port".into(), port.to_string()],
+            None => vec!["--no-web".into()],
+        }
     }
 }
 
@@ -225,6 +240,8 @@ async fn execute(command: Command) -> Outcome {
         Command::Start { web } => start(&home, web).await,
         Command::Close => close(&home).await,
         Command::Stop => stop(&home).await,
+        Command::Enable { web } => enable(&home, web).await,
+        Command::Disable => disable(&home).await,
         Command::Status { json } => status(&home, json).await,
         Command::Completions { shell } => completions(&home, shell),
     }
@@ -345,6 +362,41 @@ impl Home {
 
     fn log_path(&self) -> PathBuf {
         self.dir.join(LOG_FILE)
+    }
+
+    fn unwritable_log(&self, error: &std::io::Error) -> Failure {
+        let log = self.log_path();
+        failed(format!("Could not write {}: {error}", log.display()))
+    }
+
+    fn open_log(&self) -> Outcome<(File, u64)> {
+        let log = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(self.log_path())
+            .map_err(|e| self.unwritable_log(&e))?;
+        let end = log.metadata().map_err(|e| self.unwritable_log(&e))?.len();
+        Ok((log, end))
+    }
+
+    fn lock_start(&self) -> Outcome<File> {
+        self.create()?;
+        let path = self.dir.join(START_LOCK);
+        let fail = |e: std::io::Error| failed(format!("Could not write {}: {e}", path.display()));
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(&path)
+            .map_err(fail)?;
+        lock.lock().map_err(fail)?;
+        Ok(lock)
+    }
+
+    fn service(&self) -> Option<Service> {
+        Service::here(&self.dir)
     }
 }
 
@@ -697,7 +749,9 @@ impl Report {
         let key = app.credentials.key(id, config);
         let name = key_env(config, key.as_deref())?;
         (self.from_server && !self.models.contains_key(id)).then(|| {
-            format!("The running server may not have {name}. Restart it where {name} is set.")
+            format!(
+                "The running server may not have {name}. Save the key by typing it in: provider-soup connect {id}. Or start the server where {name} is set: provider-soup stop, then provider-soup start."
+            )
         })
     }
 }
@@ -1520,6 +1574,11 @@ impl Server {
         matches!(self.reach, Reach::Port(_))
     }
 
+    fn port(&self) -> Option<u16> {
+        let (_, port) = self.url.as_deref()?.strip_suffix("/v1")?.rsplit_once(':')?;
+        port.parse().ok()
+    }
+
     fn is_recorded(&self) -> bool {
         if self.is_older() {
             held(&self.record).is_some_and(|state: OlderState| state.pid == self.pid)
@@ -1640,7 +1699,7 @@ async fn serve(home: &Home, web: Web, background: bool) -> Outcome {
         failed(format!("Could not open the socket {socket}: {e}"))
     })?;
     print(&format!("{}\n", running_at(url.as_deref())))?;
-    if !background {
+    if !background && std::io::stderr().is_terminal() {
         say("Press Ctrl-C to stop.");
     }
     let shutdown = async move {
@@ -1721,18 +1780,7 @@ async fn settled(home: &Home) -> Outcome<Vec<Server>> {
 
 async fn start(home: &Home, mut web: Web) -> Outcome {
     home.app()?.settings()?;
-    home.create()?;
-    let lock_path = home.dir.join(START_LOCK);
-    let fail_lock =
-        |e: std::io::Error| failed(format!("Could not write {}: {e}", lock_path.display()));
-    let one_at_a_time = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .open(&lock_path)
-        .map_err(fail_lock)?;
-    one_at_a_time.lock().map_err(fail_lock)?;
+    let _one_at_a_time = home.lock_start()?;
     let (older, current): (Vec<_>, Vec<_>) =
         settled(home).await?.into_iter().partition(Server::is_older);
     if let Some(current) = current.first() {
@@ -1744,40 +1792,35 @@ async fn start(home: &Home, mut web: Web) -> Outcome {
             port: web.port.or(Some(*port)),
             no_web: false,
         };
-        for older in &older {
-            ask_to_stop(older.pid)?;
-        }
-        let still = still_running(&older).await;
-        if let Some(older) = still.first() {
-            return Err(failed(format!(
-                "Process {} is still stopping. Try again.",
-                older.pid
-            )));
-        }
+        stop_all(&older).await?;
+    }
+    let started = |server: &Server| {
+        let running = running_at(server.url.as_deref());
+        print(&format!("{running}\nStop it with: provider-soup stop\n"))
+    };
+    let (log, from) = home.open_log()?;
+    let service = home.service().filter(Service::is_on);
+    if let Some(service) = service.filter(|service| service.check().is_ok()) {
+        service.start().map_err(failed)?;
+        let server = wait_for_service(home, from).await?;
+        let other_web = web.port.is_some() || server.url.is_none();
+        return if web.wanted().is_some() && other_web {
+            use_running(&server, web).await
+        } else {
+            started(&server)
+        };
     }
     let log_path = home.log_path();
-    let fail_log =
-        |e: std::io::Error| failed(format!("Could not write {}: {e}", log_path.display()));
-    let log = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(&log_path)
-        .map_err(fail_log)?;
-    let from = log.metadata().map_err(fail_log)?.len();
     let program = std::env::current_exe()
         .map_err(|e| failed(format!("Could not find this program's own file: {e}")))?;
     let mut child = std::process::Command::new(program)
         .arg("serve")
         .arg("--background")
-        .args(match web.wanted() {
-            Some(port) => vec!["--port".to_owned(), port.to_string()],
-            None => vec!["--no-web".to_owned()],
-        })
+        .args(web.args())
         .env("PROVIDER_SOUP_HOME", &home.dir)
         .current_dir(&home.dir)
         .stdin(Stdio::null())
-        .stdout(log.try_clone().map_err(fail_log)?)
+        .stdout(log.try_clone().map_err(|e| home.unwritable_log(&e))?)
         .stderr(log)
         .process_group(0)
         .spawn()
@@ -1790,10 +1833,208 @@ async fn start(home: &Home, mut web: Web) -> Outcome {
             None => Err(failed(why)),
         };
     };
-    print(&format!(
-        "{}\nStop it with: provider-soup stop\n",
-        running_at(server.url.as_deref())
-    ))
+    started(&server)
+}
+
+async fn stop_all(servers: &[Server]) -> Outcome {
+    for server in servers {
+        ask_to_stop(server.pid)?;
+    }
+    match still_running(servers).await.first() {
+        Some(server) => Err(failed(format!(
+            "Process {} is still stopping. Try again.",
+            server.pid
+        ))),
+        None => Ok(()),
+    }
+}
+
+async fn wait_for_service(home: &Home, from: u64) -> Outcome<Server> {
+    let deadline = Instant::now() + START_TIMEOUT;
+    let log = home.log_path();
+    while Instant::now() < deadline {
+        let mut servers = servers(home).await.into_iter();
+        if let Some(server) = servers.find(|server| server.answers && !server.is_older()) {
+            return Ok(server);
+        }
+        if written_since(&log, from).contains("error: ") {
+            return Err(failed(last_words(&log, from)));
+        }
+        tokio::time::sleep(POLL).await;
+    }
+    Err(failed(format!(
+        "It did not answer within {} seconds. See {}",
+        START_TIMEOUT.as_secs(),
+        log.display()
+    )))
+}
+
+fn own_program() -> Outcome<PathBuf> {
+    let running = std::env::current_exe()
+        .map_err(|e| failed(format!("Could not find this program's own file: {e}")))?;
+    let real = running.canonicalize().ok();
+    let name = std::env::args_os().next().map(PathBuf::from);
+    let named = name.into_iter().flat_map(|name| {
+        if name.components().count() > 1 {
+            vec![name]
+        } else {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let folders = std::env::split_paths(&path);
+            folders.map(|folder| folder.join(&name)).collect()
+        }
+    });
+    let mut same = named
+        .filter(|file| real.is_some() && file.canonicalize().ok() == real)
+        .filter_map(|file| std::path::absolute(file).ok());
+    Ok(same.next().unwrap_or(running))
+}
+
+fn service_left_alone(service: &Service) -> Failure {
+    let file = service.file().display();
+    failed(match service.found() {
+        Found::OtherFolder => format!(
+            "The service in {file} is for another settings folder. First run provider-soup disable with the PROVIDER_SOUP_HOME of that folder. Nothing was changed."
+        ),
+        _ => format!(
+            "provider-soup did not write {file}, so it was left alone. Nothing was changed."
+        ),
+    })
+}
+
+async fn enable(home: &Home, web: Web) -> Outcome {
+    let app = home.app()?;
+    app.settings()?;
+    let unchanged = |why: String| failed(format!("{why} Nothing was changed."));
+    let service = home.service().ok_or_else(|| {
+        unchanged("Starting at login works only on Linux with systemd and on macOS.".into())
+    })?;
+    service.check().map_err(|why| {
+        failed(format!(
+            "{why}\nNothing was changed. To run it now, use: provider-soup start"
+        ))
+    })?;
+    let previous = match service.found() {
+        Found::Nothing => None,
+        Found::Ours(text) => Some(text),
+        _ => return Err(service_left_alone(&service)),
+    };
+    let mut env = Vec::new();
+    if let Some(place) = key_store()? {
+        let place = json!(place).as_str().unwrap_or_default().to_owned();
+        env.push((KEY_STORE.to_owned(), place));
+    }
+
+    let _one_at_a_time = home.lock_start()?;
+    let (_, from) = home.open_log()?;
+    let servers = settled(home).await?;
+    let lasting = Web {
+        port: match web.wanted() {
+            Some(_) => web.port.or_else(|| servers.iter().find_map(Server::port)),
+            None => None,
+        },
+        ..web
+    };
+    let job = Job {
+        program: own_program()?,
+        args: std::iter::once("serve".to_owned())
+            .chain(lasting.args())
+            .collect(),
+        env,
+        log: home.log_path(),
+    };
+    let text = service.text(&job).map_err(unchanged)?;
+    let own = service.pid();
+    let current = servers.iter().find(|server| own == Some(server.pid));
+    let same = previous.as_ref() == Some(&text) && service.is_on();
+    if let Some(current) = current.filter(|_| same) {
+        use_running(current, web).await?;
+    } else {
+        let others = servers.into_iter().filter(|server| own != Some(server.pid));
+        let others: Vec<Server> = others.collect();
+        let server = match hand_over(home, &service, &text, &others, from).await {
+            Ok(server) => server,
+            Err(failure) => {
+                let undone = match &previous {
+                    Some(text) => {
+                        let (_, from) = home.open_log()?;
+                        hand_over(home, &service, text, &[], from).await.map(drop)
+                    }
+                    None => service.remove().map_err(failed),
+                };
+                let mut end = match (undone, previous) {
+                    (Err(why), _) => format!("Undoing the change failed too: {}", why.message),
+                    (Ok(()), Some(_)) => "The service runs with its earlier settings again.".into(),
+                    (Ok(()), None) => "It was not set to start at login.".into(),
+                };
+                if others.iter().any(|server| !server.is_recorded()) {
+                    end.push_str("\nThe provider-soup that was running is stopped. Start it with: provider-soup start");
+                }
+                return Err(failed(format!("{}\n{end}", failure.message)));
+            }
+        };
+        print(&format!("{}\n", running_at(server.url.as_deref())))?;
+    }
+    let mut text =
+        "It starts when you log in. Turn that off with: provider-soup disable\n".to_owned();
+    if service.manager() == Manager::Systemd {
+        text.push_str("It stops when you log out. To run it from startup and after you log out, use: loginctl enable-linger\n");
+    }
+    print(&text)?;
+    for (id, config) in app.registry.iter() {
+        for name in app.credentials.borrowed(id, config) {
+            if !service.sees(&name) {
+                warn(&format!(
+                    "The service cannot see {name}, which is set in this terminal for {}. Save the value by typing it in: provider-soup connect {id}",
+                    clean(&config.name)
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn hand_over(
+    home: &Home,
+    service: &Service,
+    text: &str,
+    others: &[Server],
+    from: u64,
+) -> Outcome<Server> {
+    service.install(text).map_err(failed)?;
+    stop_all(others).await?;
+    service.restart().map_err(failed)?;
+    wait_for_service(home, from).await
+}
+
+async fn disable(home: &Home) -> Outcome {
+    let service = match home.service() {
+        Some(service) if service.found() != Found::Nothing => service,
+        _ => return print("provider-soup does not start at login.\n"),
+    };
+    if !matches!(service.found(), Found::Ours(_)) {
+        return Err(service_left_alone(&service));
+    }
+    service
+        .check()
+        .map_err(|why| failed(format!("{why} Nothing was changed.")))?;
+    let _one_at_a_time = home.lock_start()?;
+    let own = service.pid();
+    service.remove().map_err(failed)?;
+    let (own, others): (Vec<_>, Vec<_>) = servers(home)
+        .await
+        .into_iter()
+        .partition(|server| own == Some(server.pid));
+    if let Some(server) = still_running(&own).await.first() {
+        let pid = server.pid;
+        return Err(failed(format!(
+            "provider-soup no longer starts at login, but process {pid} is still stopping."
+        )));
+    }
+    print(if others.is_empty() {
+        "provider-soup is stopped and no longer starts at login.\n"
+    } else {
+        "provider-soup no longer starts at login. The one you started yourself keeps running. Stop it with: provider-soup stop\n"
+    })
 }
 
 async fn wait_until_ready(home: &Home, child: &mut Child) -> Outcome<Option<Server>> {
@@ -1822,12 +2063,17 @@ async fn wait_until_ready(home: &Home, child: &mut Child) -> Outcome<Option<Serv
     )))
 }
 
-fn last_words(log: &Path, from: u64) -> String {
-    let mut text = String::new();
+fn written_since(log: &Path, from: u64) -> String {
+    let mut text = Vec::new();
     if let Ok(mut file) = File::open(log) {
         let _ = file.seek(std::io::SeekFrom::Start(from));
-        let _ = file.read_to_string(&mut text);
+        let _ = file.read_to_end(&mut text);
     }
+    String::from_utf8_lossy(&text).into_owned()
+}
+
+fn last_words(log: &Path, from: u64) -> String {
+    let text = written_since(log, from);
     let text = text.rsplit("error: ").next().unwrap_or_default().trim();
     if text.is_empty() {
         format!("It stopped right after starting. See {}", log.display())
@@ -1836,20 +2082,33 @@ fn last_words(log: &Path, from: u64) -> String {
     }
 }
 
+const AT_LOGIN: &str =
+    "It starts again when you log in. Turn that off with: provider-soup disable\n";
+
 async fn stop(home: &Home) -> Outcome {
+    let service = home.service().filter(Service::is_on);
+    let own = service.as_ref().and_then(Service::pid);
+    let is_own = |server: &Server| own == Some(server.pid);
     let (confirmed, silent): (Vec<_>, Vec<_>) = servers(home)
         .await
         .into_iter()
-        .partition(|server| server.answers);
-    if confirmed.is_empty() && silent.is_empty() {
-        return print("provider-soup is not running.\n");
+        .partition(|server| server.answers || is_own(server));
+    let after = service.as_ref().map_or("", |_| AT_LOGIN);
+    if let Some(service) = &service
+        && let Err(why) = service.stop()
+        && own.is_some()
+    {
+        return Err(failed(why));
     }
-    for server in &confirmed {
+    if confirmed.is_empty() && silent.is_empty() {
+        return print(&format!("provider-soup is not running.\n{after}"));
+    }
+    for server in confirmed.iter().filter(|server| !is_own(server)) {
         ask_to_stop(server.pid)?;
     }
     let still = still_running(&confirmed).await;
     if still.len() < confirmed.len() {
-        print("provider-soup is stopped.\n")?;
+        print(&format!("provider-soup is stopped.\n{after}"))?;
     }
     let left_alone = silent.iter().map(|server| {
         format!(
@@ -1894,7 +2153,14 @@ async fn close(home: &Home) -> Outcome {
         "The web address is closed. provider-soup keeps running.\n"
     } else {
         "No web address is open.\n"
-    })
+    })?;
+    let service = home.service().filter(Service::is_on);
+    match service.map(|service| service.found()) {
+        Some(Found::Ours(text)) if !text.contains("--no-web") => print(
+            "It opens again when you log in. To keep it closed, use: provider-soup enable --no-web\n",
+        ),
+        _ => Ok(()),
+    }
 }
 
 fn ask_to_stop(pid: u32) -> Outcome {
@@ -1924,6 +2190,7 @@ async fn status(home: &Home, json: bool) -> Outcome {
         None => Report::from_providers(&app).await,
     };
     let settings = settings_problem(&app).map(|problem| clean_lines(&problem.message));
+    let at_login = home.service().is_some_and(|service| service.is_on());
     if json {
         let providers: Vec<Value> = app
             .registry
@@ -1952,6 +2219,7 @@ async fn status(home: &Home, json: bool) -> Outcome {
         };
         return print_json(&json!({
             "running": answering.is_some(),
+            "at_login": at_login,
             "outdated": answering.is_some_and(Server::is_older),
             "socket": socket,
             "url": answering.and_then(|server| server.url.as_deref()),
@@ -1984,6 +2252,9 @@ async fn status(home: &Home, json: bool) -> Outcome {
     }
     if servers.is_empty() {
         text.push_str("Not running. Start it with: provider-soup start\n");
+    }
+    if at_login {
+        text.push_str("Starts when you log in. Turn that off with: provider-soup disable\n");
     }
     if let Some(problem) = settings {
         text.push_str(&format!("{} {problem}\n", out("31", "Problem:")));

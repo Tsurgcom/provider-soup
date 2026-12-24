@@ -32,7 +32,7 @@ pub fn path(home: &Path) -> Result<PathBuf> {
     Ok(format!("/tmp/provider-soup-{user}/{hash:016x}.sock").into())
 }
 
-fn current_user() -> Result<u32> {
+pub(crate) fn current_user() -> Result<u32> {
     let (one, _other) = UnixStream::pair()?;
     Ok(one.peer_cred()?.uid())
 }

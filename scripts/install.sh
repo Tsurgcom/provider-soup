@@ -33,6 +33,19 @@ install_completions() {
 	echo "Installed Tab completion for $shell in $dest"
 }
 
+restart_service() {
+	unit=${XDG_CONFIG_HOME:-${HOME:-}/.config}/systemd/user/provider-soup.service
+	agent=${HOME:-}/Library/LaunchAgents/com.borril.provider-soup.plist
+	mark="Written by provider-soup enable"
+	if [ "$os" = linux ] && grep -q "$mark" "$unit" 2>/dev/null; then
+		systemctl --user try-restart provider-soup.service >/dev/null 2>&1 && return 0
+	elif [ "$os" = macos ] && grep -q "$mark" "$agent" 2>/dev/null; then
+		launchctl list com.borril.provider-soup 2>/dev/null | grep -q '"PID"' || return 0
+		launchctl kickstart -k "gui/$(id -u)/com.borril.provider-soup" >/dev/null 2>&1 && return 0
+	fi
+	echo "If provider-soup is running, restart it to use this version: provider-soup stop, then provider-soup start"
+}
+
 main() {
 	releases=${PROVIDER_SOUP_RELEASES_URL:-https://github.com/Tsurgcom/provider-soup/releases}
 	prefix=${PROVIDER_SOUP_PREFIX:-${HOME:?HOME is not set}/.local/bin}
@@ -84,11 +97,14 @@ main() {
 	chmod 755 "$tmp/provider-soup"
 	installed=$("$tmp/provider-soup" --version) || die "the program does not run here; nothing was installed"
 	mkdir -p "$prefix"
+	updating=
+	[ ! -e "$prefix/provider-soup" ] || updating=yes
 	cp "$tmp/provider-soup" "$prefix/.provider-soup.new"
 	mv -f "$prefix/.provider-soup.new" "$prefix/provider-soup"
 
 	echo "Installed $installed in $prefix"
 	install_completions || true
+	[ -z "$updating" ] || restart_service || true
 	case ":$PATH:" in
 	*":$prefix:"*) ;;
 	*) echo "Add $prefix to your PATH to run it by name." ;;
