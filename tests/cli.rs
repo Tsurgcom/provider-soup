@@ -59,6 +59,7 @@ list_path = "/models"
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("HOME", &self.path)
             .env("PROVIDER_SOUP_HOME", &self.path)
+            .env("PROVIDER_SOUP_KEY_STORE", "file")
             .env("PROVIDER_SOUP_PRICES_URL", NO_PRICES)
             .stdin(Stdio::null());
         command
@@ -242,6 +243,53 @@ fn connects_with_a_key_from_standard_input() {
     assert!(!home.connected("acme"));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_key_goes_to_the_file_when_there_is_no_keychain() {
+    let home = Home::new();
+    let provider = Provider::start(true, 401);
+    home.provider("acme", provider.port, BEARER, "");
+    let connect = |args: &[&str]| {
+        let mut command = home.command(&["connect", "acme"]);
+        let mut child = command
+            .args(args)
+            .env_remove("PROVIDER_SOUP_KEY_STORE")
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        writeln!(input, "{KEY}").unwrap();
+        drop(input);
+        child.wait_with_output().unwrap()
+    };
+    let refused = connect(&["--store", "keychain"]);
+    assert_eq!(code(&refused), 1);
+    let said = all(&refused);
+    assert!(said.contains("no keychain can be found"), "{said}");
+    assert!(said.contains("--store file"), "{said}");
+    assert!(!home.connected("acme"));
+
+    let saved = connect(&[]);
+    assert_eq!(code(&saved), 0, "{}", all(&saved));
+    let said = all(&saved);
+    assert!(said.contains("No keychain can be found, so"), "{said}");
+    assert!(said.contains("credentials.toml"), "{said}");
+    let status = home.status();
+    let providers = status["providers"].as_array().unwrap();
+    let acme = providers.iter().find(|p| p["id"] == "acme").unwrap();
+    assert_eq!(acme["key_in"], "file");
+    assert!(all(&home.run(&["status"])).contains("key in a file"));
+
+    let mut wrong = home.command(&["status"]);
+    let wrong = wrong.env("PROVIDER_SOUP_KEY_STORE", "vault").output();
+    let wrong = wrong.unwrap();
+    assert_eq!(code(&wrong), 2);
+    assert!(all(&wrong).contains("must be keychain or file"));
+}
+
 #[test]
 fn a_refused_key_is_not_saved_or_shown() {
     for status in [401, 403] {
@@ -381,7 +429,8 @@ fn a_running_server_uses_new_keys_and_says_when_it_must_restart() {
     let output = home.feed(&["connect", "acme"], KEY);
     assert!(all(&output).contains("Use it at"), "{}", all(&output));
     let status = all(&home.run(&["status"]));
-    assert!(status.contains("Acme acme (custom, 2 models)"), "{status}");
+    let line = "Acme acme (custom, 2 models, key in a file)";
+    assert!(status.contains(line), "{status}");
 
     home.provider("later", provider.port, BEARER, "");
     let output = home.feed(&["connect", "later"], KEY);
@@ -1040,6 +1089,7 @@ fn in_terminal(
     let mut child = Command::new("script")
         .args(["-qec", &command, "/dev/null"])
         .env("PROVIDER_SOUP_HOME", &home.path)
+        .env("PROVIDER_SOUP_KEY_STORE", "file")
         .env("PROVIDER_SOUP_PRICES_URL", NO_PRICES)
         .env("TERM", "xterm")
         .env_remove("NO_COLOR")

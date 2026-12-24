@@ -19,6 +19,12 @@ const ERROR_BODY_LIMIT: usize = 1024 * 1024;
 const ERROR_BODY_WAIT: Duration = Duration::from_secs(15);
 const SECRET_NAMES: [&str; 4] = ["key", "token", "secret", "password"];
 
+/// Whether a variable's name says that its value is secret.
+pub fn is_secret(variable: &str) -> bool {
+    let name = variable.to_ascii_lowercase();
+    SECRET_NAMES.iter().any(|word| name.contains(word))
+}
+
 /// A provider's address with the user's values filled in, without a trailing slash.
 ///
 /// # Errors
@@ -251,9 +257,7 @@ pub fn headers(
 /// sent in headers and the values whose name says they are secret.
 pub fn secrets(id: &str, config: &ProviderConfig, credentials: &Credentials) -> Vec<String> {
     let variables = config.variables.iter().filter_map(|(name, variable)| {
-        let named = SECRET_NAMES
-            .iter()
-            .any(|word| name.to_ascii_lowercase().contains(word));
+        let named = is_secret(name);
         let sent = config
             .headers
             .values()
@@ -498,6 +502,8 @@ pub async fn send(
     body: Option<Vec<u8>>,
     wait: Duration,
 ) -> Result<Response, Error> {
+    let keychain_wait = app.limits.keychain.min(wait / 2);
+    app.credentials.load(id, config, keychain_wait).await?;
     let base = base_url(id, config, &app.credentials)?;
     let own = headers(id, config, &app.credentials)?;
     let prefix = base.path().trim_end_matches('/').to_owned();

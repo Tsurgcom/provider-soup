@@ -33,7 +33,7 @@ This code is developed in the `provider-soup/` folder of [Tsurgcom/borril](https
 - Pass a provider's status, message and `Retry-After` through. Never turn a permanent error into one that clients retry.
 - Refuse a request that cannot be converted without losing meaning. Never drop part of a conversation silently.
 - Never guess a price, and never show an unknown price as zero.
-- Tests never call a real provider or models.dev, and never read or change the user's real settings. Use local mock servers on port 0, a temporary `PROVIDER_SOUP_HOME`, and `PROVIDER_SOUP_PRICES_URL` or `price_updates = false`.
+- Tests never call a real provider or models.dev, and never read or change the user's real settings or keychain. Use local mock servers on port 0, a temporary `PROVIDER_SOUP_HOME`, `PROVIDER_SOUP_KEY_STORE=file`, and `PROVIDER_SOUP_PRICES_URL` or `price_updates = false`.
 - Do not name or compare with similar projects.
 - Licensing: the entire repository is MIT licensed.
 

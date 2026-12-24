@@ -9,7 +9,6 @@ use futures::future::join_all;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -138,7 +137,7 @@ pub async fn list_soon(app: &App, wait: Duration) -> Vec<Model> {
         return models;
     }
     let lists = connected(app).map(|(id, config)| {
-        let kept = app.lists.kept(id, access(app, id, config));
+        let kept = app.lists.kept(id, app.credentials.fingerprint(id, config));
         let models = kept.map_or_else(Vec::new, |kept| kept.models);
         describe(app, id, config, models)
     });
@@ -150,7 +149,8 @@ pub async fn list_soon(app: &App, wait: Duration) -> Vec<Model> {
 pub fn failures(app: &App) -> BTreeMap<String, Error> {
     connected(app)
         .filter_map(|(id, config)| {
-            let kept = app.lists.kept(id, access(app, id, config))?;
+            let access = app.credentials.fingerprint(id, config);
+            let kept = app.lists.kept(id, access)?;
             Some((id.to_owned(), kept.failure?))
         })
         .collect()
@@ -199,7 +199,7 @@ async fn fetched(app: &App, id: &str, config: &ProviderConfig, refresh: bool) ->
     };
     let slot = app.lists.slot(id);
     let asked = Instant::now();
-    let access = access(app, id, config);
+    let access = app.credentials.fingerprint(id, config);
     let _asking = slot.asking.lock().await;
     let kept = app.lists.kept(id, access);
     if let Some(kept) = &kept {
@@ -220,7 +220,11 @@ async fn fetched(app: &App, id: &str, config: &ProviderConfig, refresh: bool) ->
             let secrets = upstream::secrets(id, config, &app.credentials);
             failure.message = upstream::redact(&failure.message, &secrets);
             let models = kept.map_or_else(Vec::new, |kept| kept.models);
-            (KEEP_FAILURE, models, Some(failure))
+            let keep = match failure.code.as_str() {
+                "keychain" => Duration::ZERO,
+                _ => KEEP_FAILURE,
+            };
+            (keep, models, Some(failure))
         }
     };
     *slot.kept.lock().unwrap_or_else(PoisonError::into_inner) = Some(Fetched {
@@ -235,7 +239,8 @@ async fn fetched(app: &App, id: &str, config: &ProviderConfig, refresh: bool) ->
 /// The most output tokens of a provider's model, from its file or a list fetched before. A
 /// limit that would leave no room for input is not returned.
 pub fn output_limit(app: &App, id: &str, config: &ProviderConfig, model: &str) -> Option<u64> {
-    let kept = app.lists.kept(id, access(app, id, config));
+    let access = app.credentials.fingerprint(id, config);
+    let kept = app.lists.kept(id, access);
     let listed = kept
         .as_ref()
         .and_then(|kept| kept.models.iter().find(|listed| listed.id == model));
@@ -254,21 +259,13 @@ pub fn price(
     config: &ProviderConfig,
     model: &str,
 ) -> Option<(Price, PriceSource)> {
-    let kept = app.lists.kept(id, access(app, id, config));
+    let access = app.credentials.fingerprint(id, config);
+    let kept = app.lists.kept(id, access);
     let listed = kept.and_then(|kept| {
         let mut models = kept.models.into_iter();
         models.find(|listed| listed.id == model)?.price
     });
     prices::find(app, config, model, listed)
-}
-
-fn access(app: &App, id: &str, config: &ProviderConfig) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    app.credentials.key(id, config).hash(&mut hasher);
-    for name in config.variables.keys() {
-        app.credentials.variable(id, name, config).hash(&mut hasher);
-    }
-    hasher.finish()
 }
 
 async fn fetch(

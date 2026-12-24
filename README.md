@@ -62,6 +62,14 @@ provider-soup connect ollama --set address=http://127.0.0.1:11434
 
 A built-in provider that needs a key also counts as connected when its usual environment variable, such as `OPENAI_API_KEY`, is set where provider-soup runs. `status` names the variable.
 
+### Where keys are kept
+
+`connect` saves keys in the keychain: the macOS Keychain, or the Secret Service on Linux, which GNOME Keyring, KWallet and KeePassXC provide. When no keychain can be found, as on most servers, it saves them in `~/.config/provider-soup/credentials.toml`, which only your user can read, and says so. `status` shows where each key is.
+
+- To choose, add `--store keychain` or `--store file` to `connect`, or set `PROVIDER_SOUP_KEY_STORE` to `keychain` or `file` where provider-soup runs.
+- When the keychain is locked, `connect` saves nothing and says why. Requests that need a key wait up to 30 seconds for you to unlock it and then fail with an error that says so. The next request after you unlock it works without a restart.
+- Keys an older version saved in the file move to the keychain when provider-soup starts, except those you saved with `--store file`. Version 0.1 can't read them there: if you go back to it, connect your providers again.
+
 ## Use it from Borril
 
 [Borril](https://borril.com) starts provider-soup when it needs it and reaches it through a private socket that only your user can open, so no web address is open. To open the page or connect other apps, run `provider-soup start`: the same server opens the address, and running answers continue. `provider-soup close` closes it again.
@@ -186,7 +194,7 @@ The web page also estimates what each provider has cost since provider-soup star
 ## Security
 
 - Only programs run by your user can use the socket. While the web address is open, every program and user on your computer can use it, and so spend with your keys: it does not ask apps for a password. It listens only on `127.0.0.1`, and `provider-soup close` closes it.
-- Keys are saved as plain text in `~/.config/provider-soup/credentials.toml`, which only your user can read. They are sent only to their own provider, and are left out of pages, logs and errors.
+- Keys are saved in your system's keychain, or as plain text in a file only your user can read when there is none ([Where keys are kept](#where-keys-are-kept)). They are sent only to their own provider, and are left out of pages, logs and errors.
 - A provider file decides where your key and your requests go. Read a file from someone else before you use it, above all its `base_url`, and check the address `connect` shows. A saved key is used only for the address it was given for.
 - Web pages cannot use the API, and requests by an unknown host name are refused. If you reach it by another name, for example through your own reverse proxy, add the name to `config.toml` above any `[section]`: `hosts = ["soup.lan"]`.
 - Set `PROVIDER_SOUP_HOME` to keep the settings in another folder.

@@ -1,8 +1,9 @@
 //! The `provider-soup` commands.
 
 use crate::config::{Auth, ConfigError, Kind, Price, ProviderConfig, Variable};
-use crate::credentials::Credentials;
+use crate::credentials::{Credentials, Place};
 use crate::error::Error;
+use crate::keychain::{SystemKeychain, Trouble};
 use crate::models::Model;
 use crate::registry::Registry;
 use crate::router::settings_problem;
@@ -24,6 +25,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ExitCode, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -34,8 +36,11 @@ const START_LOCK: &str = ".start.lock";
 const STATE_FILE: &str = "server.json";
 const WEB: &str = "/control/web";
 const LOG_FILE: &str = "server.log";
+const KEY_STORE: &str = "PROVIDER_SOUP_KEY_STORE";
+const IN_A_FILE: &str = "add --store file to save the key in a file only you can read.";
 const UNSAVED_KEY: &str = "provider-soup-key";
 const MAX_KEY_BYTES: u64 = 64 * 1024;
+const KEYCHAIN_TIMEOUT: Duration = Duration::from_secs(60);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 const START_TIMEOUT: Duration = Duration::from_secs(15);
 const STOP_TIMEOUT: Duration = Duration::from_secs(15);
@@ -73,6 +78,9 @@ enum Command {
         /// Save without checking the key first
         #[arg(long)]
         no_check: bool,
+        /// Where to save the key [default: the keychain, or the file when there is none]
+        #[arg(long, value_enum, value_name = "PLACE")]
+        store: Option<Place>,
     },
     /// Forget a provider's key and variables
     Disconnect {
@@ -200,7 +208,8 @@ async fn execute(command: Command) -> Outcome {
             provider,
             set,
             no_check,
-        } => connect(&home, provider, &set, no_check).await,
+            store,
+        } => connect(&home, provider, &set, no_check, store).await,
         Command::Disconnect { provider } => disconnect(&home, &provider),
         Command::Models { json, sort } => list_models(&home, json, sort).await,
         Command::Serve { web, background } => serve(&home, web, background).await,
@@ -270,7 +279,12 @@ impl Home {
     }
 
     fn credentials(&self, registry: &Registry) -> Outcome<Credentials> {
-        Ok(Credentials::open(self.dir.join("credentials.toml"))?.for_registry(registry))
+        let credentials = Credentials::open(self.dir.join("credentials.toml"))?;
+        let credentials = match key_store()? {
+            Some(Place::File) => credentials,
+            _ => credentials.with_keychain(Arc::new(SystemKeychain)),
+        };
+        Ok(credentials.for_registry(registry))
     }
 
     fn app(&self) -> Outcome<App> {
@@ -289,6 +303,42 @@ impl Home {
 
     fn log_path(&self) -> PathBuf {
         self.dir.join(LOG_FILE)
+    }
+}
+
+fn key_store() -> Outcome<Option<Place>> {
+    let Some(value) = std::env::var_os(KEY_STORE).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    match value.to_str() {
+        Some("keychain") => Ok(Some(Place::Keychain)),
+        Some("file") => Ok(Some(Place::File)),
+        _ => Err(misused(format!("{KEY_STORE} must be keychain or file."))),
+    }
+}
+
+fn place_for_key(credentials: Credentials, wanted: Option<Place>) -> Outcome<Credentials> {
+    let wanted = match wanted {
+        Some(place) => Some(place),
+        None => key_store()?,
+    };
+    if wanted == Some(Place::File) {
+        return Ok(credentials.saving_in(Place::File, true));
+    }
+    let not_saved = |trouble: Trouble, advice: &str| {
+        failed(format!(
+            "Nothing was saved, because {trouble}. {advice}{IN_A_FILE}"
+        ))
+    };
+    match credentials.usual_place() {
+        Ok(Place::File) if wanted.is_some() && key_store()? == Some(Place::File) => {
+            Err(not_saved(Trouble::Off, "Unset it, or "))
+        }
+        Ok(Place::File) if wanted.is_some() => {
+            Err(not_saved(Trouble::Absent, "Unlock or start one, or "))
+        }
+        Ok(place) => Ok(credentials.saving_in(place, wanted.is_some())),
+        Err(trouble) => Err(not_saved(trouble, "Unlock it and try again, or ")),
     }
 }
 
@@ -855,7 +905,13 @@ fn unknown_provider(registry: &Registry, id: &str) -> Failure {
     ))
 }
 
-async fn connect(home: &Home, id: Option<String>, set: &[String], no_check: bool) -> Outcome {
+async fn connect(
+    home: &Home,
+    id: Option<String>,
+    set: &[String],
+    no_check: bool,
+    store: Option<Place>,
+) -> Outcome {
     let registry = home.quiet_registry()?;
     let wanted = id.as_deref();
     let problem = registry
@@ -893,6 +949,9 @@ async fn connect(home: &Home, id: Option<String>, set: &[String], no_check: bool
     }
 
     let given = parse_set(&id, config, set)?;
+    if let Err(problem) = credentials.load(&id, config, KEYCHAIN_TIMEOUT).await {
+        warn(&problem.message);
+    }
     let mut variables = BTreeMap::new();
     let mut changed = Vec::new();
     for (name, variable) in &config.variables {
@@ -957,11 +1016,29 @@ async fn connect(home: &Home, id: Option<String>, set: &[String], no_check: bool
         asked_before = true;
     };
 
-    for name in changed {
-        credentials.set_variable(&id, &name, &variables[&name])?;
+    let moves = store.is_some() && key.is_some() && key_env(config, key.as_deref()).is_none();
+    let new_key = key.filter(|_| new_key || moves);
+    let secret = new_key.is_some() || changed.iter().any(|name| upstream::is_secret(name));
+    let credentials = if secret {
+        place_for_key(credentials, store)?
+    } else {
+        credentials
+    };
+    let not_saved = |why: Error| match why.code.as_str() {
+        "keychain" => failed(format!(
+            "{} Unlock it and try again, or {IN_A_FILE}",
+            why.message
+        )),
+        _ => why.into(),
+    };
+    if let Some(key) = &new_key {
+        credentials.set_key(&id, key).map_err(not_saved)?;
     }
-    if new_key && let Some(key) = &key {
-        credentials.set_key(&id, key)?;
+    for name in changed {
+        let value = &variables[&name];
+        credentials
+            .set_variable(&id, &name, value)
+            .map_err(not_saved)?;
     }
     if !credentials.is_connected(&id, config) {
         credentials.connect(&id)?;
@@ -975,6 +1052,18 @@ async fn connect(home: &Home, id: Option<String>, set: &[String], no_check: bool
     };
     if let Some(name) = key_env(config, credentials.key(&id, config).as_deref()) {
         text.push_str(&format!("Its key is read from {name} and is not saved.\n"));
+    } else if let Some(place) = credentials.place(&id, config) {
+        let file = format!(
+            "in {}, which only you can read",
+            credentials.path().display()
+        );
+        text.push_str(&match place {
+            Place::Keychain => "Its key is in the keychain.\n".to_owned(),
+            Place::File if secret && store.is_none() && key_store()?.is_none() => {
+                format!("No keychain can be found, so its key is {file}.\n")
+            }
+            Place::File => format!("Its key is {file}.\n"),
+        });
     }
     let has_models = matches!(verdict, Check::Works(Some(1..)));
     let server = servers(home).await.into_iter().find(|s| s.answers);
@@ -1528,6 +1617,15 @@ async fn serve(home: &Home, web: Web, background: bool) -> Outcome {
             std::process::exit(1);
         });
     };
+    let credentials = app.credentials.clone();
+    std::thread::spawn(move || match credentials.move_to_keychain() {
+        Ok(0) => {}
+        Ok(1) => say("Moved 1 key from the file to the keychain."),
+        Ok(moved) => say(&format!(
+            "Moved {moved} keys from the file to the keychain."
+        )),
+        Err(problem) => warn(&problem.message),
+    });
     let on = Listening {
         socket: Some(socket),
         web,
@@ -1797,6 +1895,7 @@ async fn status(home: &Home, json: bool) -> Outcome {
                     "custom": app.registry.is_custom(id),
                     "models": report.models.get(id).copied().unwrap_or(0),
                     "key_from": key_env(config, key.as_deref()),
+                    "key_in": credentials.place(id, config),
                     "problem": report.problem(&app, id, config),
                 })
             })
@@ -1862,6 +1961,11 @@ async fn status(home: &Home, json: bool) -> Outcome {
         }
         if let Some(name) = key_env(config, credentials.key(id, config).as_deref()) {
             facts.push(format!("key from {name}"));
+        } else {
+            facts.extend(credentials.place(id, config).map(|place| match place {
+                Place::Keychain => "key in the keychain".to_owned(),
+                Place::File => "key in a file".to_owned(),
+            }));
         }
         let facts = if facts.is_empty() {
             String::new()

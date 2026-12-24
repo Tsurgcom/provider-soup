@@ -130,6 +130,8 @@ pub struct Limits {
     pub retry_wait: Duration,
     /// The longest a provider may ask to wait before a retry is left to the client.
     pub longest_retry_wait: Duration,
+    /// How long a request waits for the user to unlock the keychain.
+    pub keychain: Duration,
     /// How long a provider may take to list its models.
     pub list: Duration,
     /// How long the web page waits for lists of models before it shows what is known.
@@ -152,6 +154,7 @@ impl Default for Limits {
             retries: 2,
             retry_wait: Duration::from_millis(500),
             longest_retry_wait: Duration::from_secs(10),
+            keychain: Duration::from_secs(30),
             list: Duration::from_secs(5),
             page: Duration::from_secs(1),
             price_check: Duration::from_secs(60),
@@ -967,7 +970,7 @@ struct Failure {
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         Self {
-            again: error.is_transient(),
+            again: error.is_transient() && error.code != "keychain",
             error,
             body: None,
             answered: false,
@@ -1184,6 +1187,10 @@ async fn attempt(app: &App, call: &Call, target: &Target) -> Result<Answer, Fail
         && target.format == Format::OpenaiChat
         && !drops.iter().any(|field| field == "stream_options")
         && !app.refuse_stream_options().contains(provider);
+    let loading = app
+        .credentials
+        .load(provider, &target.config, app.limits.keychain);
+    loading.await?;
     let secrets = upstream::secrets(provider, &target.config, &app.credentials);
 
     let exchange = prepare(app, call, target, ask_usage, &secrets)?;

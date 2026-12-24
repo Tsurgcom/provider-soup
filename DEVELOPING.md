@@ -88,6 +88,7 @@ Both are in the folder `paths::config_dir()` returns, next to `providers/`.
   - Each entry records the address it was given for: `base_url` with its placeholders and their defaults, plus the name of the key's header. It is used only while the provider's file says the same; otherwise the provider is not connected and the error asks the user to connect again. An entry without an address, from an older version, belongs to the built-in file.
   - A provider from the user's folder gets values from the environment only once the user connected it, so a new file cannot pick up a key by naming its variable.
   - The file is made private (0600) whenever it is read.
+  - Secrets, which are keys and the variables whose name says so (`upstream::is_secret`), are in the keychain where there is one. See [The keychain](#the-keychain).
 - `config.toml` is written by hand and optional. `router::Settings` reads it for every request, so edits need no restart. A mistake in it stops `serve` from starting. A mistake made later leaves the last settings in use, and `settings_problem` says what is wrong.
 
 ```toml
@@ -101,6 +102,18 @@ smart = "anthropic/z"
 
 An alias moves on to its next model only after an error worth retrying, and only before any output was sent. Entries whose provider is not connected are skipped while another one is.
 
+### The keychain
+
+`keychain.rs` reaches the keychain through the `keyring` crate, one thread per call with a time limit. `credentials.toml` holds only the name of an entry: `keychain_key`, and `keychain_variables` for secret variables.
+
+- **A new name for every save.** An entry is `<provider> <random>` and never changes, so a running server that sees another name in the file knows that the key is new.
+- **Nothing is lost or left behind.** A new name is first noted in `keychain_leftovers`, then the entry is written and read back, and only then does the file use it, without the plain key if there was one. Everything in `keychain_leftovers` is deleted from the keychain by the next change. An entry that could not be deleted stays there, and `disconnect` says so.
+- **The file is the fallback only when there is no keychain.** One that is locked or slow is an error, so that a key never lands in plain text unnoticed. `keep_in` records that the user chose a place; `move_to_keychain`, which `serve` runs in the background, leaves those keys alone.
+- **Reading.** `Credentials::load` asks for each entry once, on one thread, and keeps it in memory. A request loads its provider's key before anything else, and waits for `Limits::keychain` at most. `is_connected` doesn't need the key itself, so a locked keychain is reported as locked and not as a provider that isn't connected. After a failure the keychain is asked again two seconds later at the earliest.
+- **The service name** is `borril-provider-soup`. Borril refuses agent commands that ask a keychain for a service with `borril` in its name, also in versions that don't know about these entries. Keep `borril` in it.
+
+`Credentials::open` alone never touches a keychain, so tests of the library are safe. A test that runs the program must set `PROVIDER_SOUP_KEY_STORE=file`.
+
 ## Interfaces between the parts
 
 ```rust
@@ -109,6 +122,12 @@ Credentials::open(path: PathBuf) -> Result<Credentials, Error>   // Clone + Send
 fn for_registry(self, registry: &Registry) -> Credentials                // needed before storing anything; App::new does it too
 fn offered_key(&self, id: &str, config: &ProviderConfig) -> Option<String>   // what connecting would use; offered_variable likewise
 fn address_changed(&self, id: &str, config: &ProviderConfig) -> bool     // stored for another address, so not used
+fn with_keychain(self, keychain: Arc<dyn Keychain>) -> Credentials       // without it, the keychain is never touched
+fn usual_place(&self) -> Result<Place, Trouble>                          // keychain, or file when there is none
+fn saving_in(self, place: Place, chose: bool) -> Credentials             // where set_key and set_variable save secrets
+fn move_to_keychain(&self) -> Result<usize, Error>
+async fn load(&self, id: &str, config: &ProviderConfig, wait: Duration) -> Result<(), Error>   // before key and variable
+fn place(&self, id: &str, config: &ProviderConfig) -> Option<Place>
 fn key(&self, id: &str, config: &ProviderConfig) -> Option<String>       // stored key, else env
 fn variable(&self, id: &str, name: &str, config: &ProviderConfig) -> Option<String>
 fn set_key(&self, id: &str, key: &str) -> Result<(), Error>
@@ -149,4 +168,4 @@ fn page(app: &App, models: &[Model]) -> String                           // HTML
 
 HTTP API: `POST /v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/messages/count_tokens` (only for providers with the Anthropic API), `/v1beta/models/{model}:generateContent` and `:streamGenerateContent`; `GET /v1/models`, `/v1/models/{id}`, `/v1beta/models`, `/v1beta/models/{id}`, `/health`, `/`. `GET /v1/models` also has `"unavailable": [{"provider", "message"}]` when a provider could not list its models. It and `GET /v1/models/{id}` give a model with a known price `"pricing": {"input", "output", "cache_read", "cache_write", "long_context", "source"}`, without the parts that are unknown; `long_context` is there only when true. The Gemini calls also work under `/v1`. A client that sends `x-goog-api-client` or `x-goog-api-key` gets models and errors in Gemini's shape there.
 
-Commands: `provider-soup providers [--json]`, `connect [PROVIDER]`, `disconnect PROVIDER`, `models [--json]`, `serve [--port N | --no-web]`, `start [--port N | --no-web]`, `close`, `stop`, `status [--json]`. `status --json` prints `{"running": bool, "outdated": bool, "socket": "/home/ada/.config/provider-soup/run/provider-soup.sock", "url": "http://127.0.0.1:8790/v1", "version": "0.1.0", "providers": [{"id", "name", "connected"}]}`.
+Commands: `provider-soup providers [--json]`, `connect [PROVIDER]`, `disconnect PROVIDER`, `models [--json]`, `serve [--port N | --no-web]`, `start [--port N | --no-web]`, `close`, `stop`, `status [--json]`. `status --json` prints `{"running": bool, "outdated": bool, "socket": "/home/ada/.config/provider-soup/run/provider-soup.sock", "url": "http://127.0.0.1:8790/v1", "version": "0.1.0", "providers": [{"id", "name", "connected", "key_from", "key_in"}]}`. `key_from` names the environment variable the key comes from, and `key_in` is `keychain`, `file` or null.
