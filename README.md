@@ -151,6 +151,8 @@ Save it as `my-server/provider.toml`, run `provider-soup connect my-server`, and
 
 `connect` shows the address your key will be sent to before it asks for the key. A file with the ID of a built-in provider replaces it, and `connect` says so. Your own providers are marked `custom` in `providers`, `status` and the web page, and are used only after you connect them, even when their environment variable is set. If you later change the address in the file, connect the provider again: the saved key is not sent to the new address.
 
+If the provider wants an ID for each conversation, name the header it expects with `session_header = "x-opencode-session"` above `[auth]`. provider-soup fills it in.
+
 A file that cannot be used is left out, with a warning that says why. `format` is `openai_chat`, `openai_responses`, `anthropic_messages` or `gemini`. [`src/config.rs`](src/config.rs) describes every field, and [`providers/`](providers/) has the built-in files to copy from.
 
 ## Prices

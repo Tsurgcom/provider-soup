@@ -1,5 +1,6 @@
 //! The `provider.toml` format: everything that differs between providers, as data.
 
+use axum::http::HeaderName;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -244,6 +245,9 @@ pub struct ProviderConfig {
     /// Fixed headers sent with every request.
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
+    /// The header in which it wants an ID that stays the same for a whole conversation.
+    #[serde(default)]
+    pub session_header: Option<String>,
     /// Values the user supplies once.
     #[serde(default)]
     pub variables: BTreeMap<String, Variable>,
@@ -303,6 +307,13 @@ impl ProviderConfig {
             if !path.starts_with('/') {
                 return Err(fail(format!("{path:?} must start with a slash")));
             }
+        }
+        if let Some(name) = &config.session_header
+            && name.parse::<HeaderName>().is_err()
+        {
+            return Err(fail(format!(
+                "session_header {name:?} is not a header's name"
+            )));
         }
         for model in &config.models.known {
             if model.price.is_some_and(|price| price.valid().is_none()) {

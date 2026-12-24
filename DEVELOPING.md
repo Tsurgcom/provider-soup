@@ -13,6 +13,16 @@ provider-soup is one local program that gives a client a single API for every mo
 
 When the client and the provider speak the same format, the body and the stream pass through without conversion, apart from the model name, the provider's `[request]` rules and usage counting, so no field is lost. Two things may be taken out: signatures from another format, and the usage chunk of a chat stream when the client did not ask for one. Otherwise both sides go through `ir.rs`.
 
+## Session IDs
+
+Some providers route the requests of one conversation to the same place, and OpenCode Go refuses a request that doesn't say which conversation it belongs to. `session_header` in a provider's file names the header it wants this in. `session.rs` fills it in, and no other provider gets it:
+
+1. `x-opencode-session` from the client is passed on as it is, to every provider.
+2. Else the client's own session: the headers of Claude Code, Codex, DeepSeek Harness, OpenCode and Borril (`x-session-id`), then `prompt_cache_key` in the body.
+3. Else how the conversation begins: its instructions and everything before the first answer. This is the same for every turn, retry and API format. It changes when a client shortens the beginning of a conversation, and two conversations that begin alike share it.
+
+What comes from 2 and 3 is sent as a hash, because a client's ID can hold a name.
+
 ## The socket and the web address
 
 Exactly one server runs for each settings folder: it holds a lock on `server.json` there, which records its process and its socket. It always listens on a Unix socket and, when asked, on a web address, `127.0.0.1:8790` or another port. Both serve the same HTTP API.

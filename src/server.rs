@@ -10,12 +10,13 @@ use crate::models::{self, Model};
 use crate::prices::{self, CATALOG_URL, Prices};
 use crate::registry::Registry;
 use crate::router::{self, Settings, Target};
+use crate::session;
 use crate::socket::Socket;
 use crate::upstream::{self, RawObject, SseDecoder};
 use axum::body::Body;
 use axum::extract::connect_info::Connected;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderName, Method, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
@@ -32,7 +33,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::pin::pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -895,6 +896,7 @@ struct Call {
     array: bool,
     counting: bool,
     headers: HeaderMap,
+    session: OnceLock<String>,
 }
 
 impl Call {
@@ -931,6 +933,20 @@ impl Call {
         request.model.clone_from(&target.model);
         request.stream = self.stream;
         Ok(request)
+    }
+
+    fn add_session(&self, name: &str, headers: &mut HeaderMap) {
+        let given = headers.get(name);
+        if given.is_some_and(|id| !id.as_bytes().trim_ascii().is_empty()) {
+            return;
+        }
+        let session = self.session.get_or_init(|| {
+            let body = self.value().unwrap_or_default();
+            session::from_opening(&*self.codec, &body)
+        });
+        if let (Ok(name), Ok(session)) = (name.parse::<HeaderName>(), session.parse()) {
+            headers.insert(name, session);
+        }
     }
 
     fn value(&self) -> Result<Value, Error> {
@@ -1077,6 +1093,7 @@ async fn read_call(
         ),
     };
     let stream_options = object.get("stream_options");
+    let session = session::from_client(&parts.headers, &object);
     let mut headers = HeaderMap::new();
     for name in FORMAT_HEADERS.into_iter().chain(SESSION_HEADERS) {
         for value in parts.headers.get_all(name) {
@@ -1092,6 +1109,7 @@ async fn read_call(
         array: route.array,
         counting: route.counting,
         headers,
+        session: session.map_or_else(OnceLock::new, OnceLock::from),
         body,
     })
 }
@@ -1311,6 +1329,9 @@ impl Exchange<'_> {
             for name in FORMAT_HEADERS {
                 extra.remove(name);
             }
+        }
+        if let Some(name) = &self.target.config.session_header {
+            self.call.add_session(name, &mut extra);
         }
         let response = upstream::send(
             app,

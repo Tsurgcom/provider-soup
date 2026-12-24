@@ -6,6 +6,7 @@ docs = "https://opencode.ai/docs/console/go/"
 format = "openai_chat"
 base_url = "https://opencode.ai/inference/go"
 path = "/openai/v1/chat/completions"
+session_header = "x-opencode-session"
 
 [auth]
 type = "api_key"
