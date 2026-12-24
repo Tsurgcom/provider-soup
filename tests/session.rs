@@ -44,7 +44,7 @@ async fn reply(State(mock): State<OpenCode>, request: Request) -> Response {
     }
     let left = mock
         .busy
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
             left.checked_sub(1)
         });
     if left.is_ok() {
