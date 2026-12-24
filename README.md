@@ -18,6 +18,27 @@ To build it instead, with a current [Rust toolchain](https://rustup.rs):
 cargo install --locked --git https://github.com/Tsurgcom/provider-soup
 ```
 
+The installer sets up Tab completion in bash and fish, also for the providers' names. After building it yourself, `provider-soup completions SHELL` prints the script for `bash`, `elvish`, `fish`, `powershell` or `zsh`:
+
+```sh
+provider-soup completions bash > ~/.local/share/bash-completion/completions/provider-soup
+provider-soup completions fish > ~/.config/fish/completions/provider-soup.fish
+```
+
+zsh has no folder of your own that it reads by itself. Make one:
+
+```sh
+mkdir -p ~/.zfunc
+provider-soup completions zsh > ~/.zfunc/_provider-soup
+```
+
+Then add these lines to `~/.zshrc`, or only the first one, above `compinit`, if it is already there:
+
+```sh
+fpath=(~/.zfunc $fpath)
+autoload -Uz compinit && compinit
+```
+
 ## Quick start
 
 Connect a provider. Without a name, `connect` shows a list to choose from.
@@ -45,6 +66,7 @@ The API is at `http://127.0.0.1:8790/v1`. Open <http://127.0.0.1:8790/> for a pa
 | `provider-soup close` | Closes the web address and keeps running for Borril |
 | `provider-soup serve` | Runs it in this terminal |
 | `provider-soup status` | Shows whether it is running, what is connected and what is wrong |
+| `provider-soup completions SHELL` | Prints a script that completes commands with Tab |
 
 `connect` and `disconnect` also take a provider's name. `start` and `serve` take `--port N`. `providers`, `models` and `status` take `--json`. `models --sort price` lists the cheapest input first. Commands exit with 0 for success, 1 for failure, 2 for wrong usage and 130 when you cancel.
 

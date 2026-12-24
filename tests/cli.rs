@@ -291,6 +291,59 @@ fn a_key_goes_to_the_file_when_there_is_no_keychain() {
 }
 
 #[test]
+fn completions_offer_commands_and_provider_names() {
+    let home = Home::new();
+    home.provider("mine", UNUSED_PORT, BEARER, "");
+    home.provider("odd $(id)", UNUSED_PORT, BEARER, "");
+    for shell in ["bash", "fish", "zsh", "elvish", "powershell"] {
+        let output = home.run(&["completions", shell]);
+        assert_eq!(code(&output), 0, "{}", all(&output));
+        let script = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(script.contains("disconnect"), "{shell}");
+        assert!(!script.contains("$(id)"), "{shell}");
+        if matches!(shell, "bash" | "fish" | "zsh") {
+            let names = script.lines().filter(|line| {
+                let mut words = line.split(|c: char| !c.is_alphanumeric());
+                line.contains("openrouter") && words.any(|word| word == "mine")
+            });
+            assert!(names.count() > 0, "{shell}: {script}");
+        }
+    }
+    assert_eq!(code(&home.run(&["completions", "tcsh"])), 2);
+}
+
+#[test]
+fn bash_completes_commands_options_and_provider_names() {
+    let home = Home::new();
+    home.provider("mine", UNUSED_PORT, BEARER, "");
+    let script = home.run(&["completions", "bash"]).stdout;
+    std::fs::write(home.path.join("script"), script).unwrap();
+    let press_tab = r#"
+        . "$HOME/script"
+        COMP_WORDS=("$@")
+        COMP_CWORD=$(($# - 1))
+        _provider__soup provider-soup "${COMP_WORDS[COMP_CWORD]}" "${COMP_WORDS[COMP_CWORD - 1]}"
+        echo "${COMPREPLY[*]}"
+    "#;
+    for (words, expected) in [
+        (["provider-soup", "disc"].as_slice(), "disconnect"),
+        (&["provider-soup", "connect", "min"], "mine"),
+        (&["provider-soup", "disconnect", "openro"], "openrouter"),
+        (&["provider-soup", "start", "--no"], "--no-web"),
+    ] {
+        let output = Command::new("bash")
+            .args(["--norc", "--noprofile", "-c", press_tab, "bash"])
+            .args(words)
+            .env("HOME", &home.path)
+            .output()
+            .unwrap();
+        let offered = String::from_utf8_lossy(&output.stdout);
+        let offered: Vec<&str> = offered.split_whitespace().collect();
+        assert!(offered.contains(&expected), "{words:?}: {}", all(&output));
+    }
+}
+
+#[test]
 fn a_refused_key_is_not_saved_or_shown() {
     for status in [401, 403] {
         let home = Home::new();

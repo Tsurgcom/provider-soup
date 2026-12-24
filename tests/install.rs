@@ -30,16 +30,24 @@ if command -v sha256sum >/dev/null; then sha256sum "$name"; else shasum -a 256 "
     }
 
     fn install(&self) -> Output {
-        Command::new("sh")
+        self.install_from("/bin/sh").output().unwrap()
+    }
+
+    fn install_from(&self, shell: &str) -> Command {
+        let mut command = Command::new("sh");
+        command
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/install.sh"))
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", self.0.join("home"))
+            .env("SHELL", shell)
+            .env("PROVIDER_SOUP_KEY_STORE", "file")
             .env(
                 "PROVIDER_SOUP_RELEASES_URL",
                 format!("file://{}", self.0.display()),
             )
-            .env("PROVIDER_SOUP_PREFIX", self.0.join("bin"))
-            .env_remove("PROVIDER_SOUP_VERSION")
-            .output()
-            .unwrap()
+            .env("PROVIDER_SOUP_PREFIX", self.0.join("bin"));
+        command
     }
 }
 
@@ -67,6 +75,44 @@ fn the_installer_puts_a_checked_program_in_place() {
         .output()
         .unwrap();
     assert!(version.status.success());
+}
+
+#[test]
+fn the_installer_sets_up_tab_completion_for_the_users_shell() {
+    let folder = Folder::new("completions");
+    folder.release();
+    let bash = ".local/share/bash-completion/completions/provider-soup";
+    let fish = ".config/fish/completions/provider-soup.fish";
+    for (shell, file) in [("/usr/bin/bash", bash), ("/bin/fish", fish)] {
+        let ran = folder.install_from(shell).output().unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+        let file = folder.0.join("home").join(file);
+        let said = String::from_utf8_lossy(&ran.stdout).into_owned();
+        assert!(said.contains(file.to_str().unwrap()), "{said}");
+        let script = fs::read_to_string(file).unwrap();
+        assert!(script.contains("provider-soup"), "{script}");
+    }
+}
+
+#[test]
+fn a_completion_problem_does_not_fail_the_installation() {
+    let folder = Folder::new("no-completions");
+    folder.release();
+    fs::create_dir_all(folder.0.join("home")).unwrap();
+    fs::write(folder.0.join("home/.local"), "in the way").unwrap();
+    let mut homeless = folder.install_from("/bin/bash");
+    homeless.env_remove("HOME");
+    let runs = [
+        folder.install_from("/bin/bash"),
+        folder.install_from("/bin/zsh"),
+        homeless,
+    ];
+    for mut run in runs {
+        let ran = run.output().unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+        assert!(!String::from_utf8_lossy(&ran.stdout).contains("Tab completion"));
+        assert!(ran.stderr.is_empty(), "{ran:?}");
+    }
 }
 
 #[test]

@@ -13,6 +13,26 @@ die() {
 	exit 1
 }
 
+install_completions() {
+	[ -n "${HOME:-}" ] || return 0
+	case ${SHELL:-} in
+	*/bash)
+		shell=bash
+		dest=${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions/provider-soup
+		;;
+	*/fish)
+		shell=fish
+		dest=${XDG_CONFIG_HOME:-$HOME/.config}/fish/completions/provider-soup.fish
+		;;
+	*) return 0 ;;
+	esac
+	"$prefix/provider-soup" completions "$shell" >"$tmp/completions" 2>/dev/null || return 0
+	grep -q '^ *complete ' "$tmp/completions" || return 0
+	mkdir -p "${dest%/*}" 2>/dev/null || return 0
+	cp "$tmp/completions" "$dest" 2>/dev/null || return 0
+	echo "Installed Tab completion for $shell in $dest"
+}
+
 main() {
 	releases=${PROVIDER_SOUP_RELEASES_URL:-https://github.com/Tsurgcom/provider-soup/releases}
 	prefix=${PROVIDER_SOUP_PREFIX:-${HOME:?HOME is not set}/.local/bin}
@@ -68,6 +88,7 @@ main() {
 	mv -f "$prefix/.provider-soup.new" "$prefix/provider-soup"
 
 	echo "Installed $installed in $prefix"
+	install_completions || true
 	case ":$PATH:" in
 	*":$prefix:"*) ;;
 	*) echo "Add $prefix to your PATH to run it by name." ;;

@@ -11,7 +11,8 @@ repository = "https://github.com/Tsurgcom/provider-soup"
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 bytes = "1"
-clap = { version = "4.6", features = ["derive"] }
+clap = { version = "4.6", features = ["derive", "string"] }
+clap_complete = "4.6"
 futures = "0.3"
 httpdate = "1"
 keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }

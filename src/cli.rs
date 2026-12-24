@@ -10,7 +10,9 @@ use crate::router::settings_problem;
 use crate::server::{self, App, Listening};
 use crate::socket::{self, Socket};
 use crate::{models, paths, upstream};
-use clap::{Parser, Subcommand};
+use clap::builder::PossibleValuesParser;
+use clap::{CommandFactory, Parser, Subcommand};
+use clap_complete::Shell;
 use futures::future::join_all;
 use reqwest::Method;
 use serde::de::DeserializeOwned;
@@ -118,6 +120,13 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Print a shell completion script
+    #[command(long_about = "Print a completion script for SHELL to stdout.\n\n\
+            For example: provider-soup completions bash > ~/.local/share/bash-completion/completions/provider-soup")]
+    Completions {
+        /// The shell to complete for.
+        shell: Shell,
+    },
 }
 
 #[derive(Clone, Copy, clap::Args)]
@@ -217,7 +226,40 @@ async fn execute(command: Command) -> Outcome {
         Command::Close => close(&home).await,
         Command::Stop => stop(&home).await,
         Command::Status { json } => status(&home, json).await,
+        Command::Completions { shell } => completions(&home, shell),
     }
+}
+
+fn completions(home: &Home, shell: Shell) -> Outcome {
+    let registry = home.quiet_registry()?;
+    let plain = |id: &&str| {
+        id.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
+    let ids: Vec<String> = registry
+        .iter()
+        .map(|(id, _)| id)
+        .filter(plain)
+        .map(str::to_owned)
+        .collect();
+    let mut command = Cli::command();
+    for name in ["connect", "disconnect"] {
+        let known = PossibleValuesParser::new(ids.clone());
+        command = command.mut_subcommand(name, |command| {
+            command.mut_arg("provider", |provider| provider.value_parser(known))
+        });
+    }
+    let mut script = Vec::new();
+    clap_complete::generate(shell, &mut command, "provider-soup", &mut script);
+    let mut script =
+        String::from_utf8_lossy(&script).replace("provider__subcmd__soup", "provider__soup");
+    if shell == Shell::Fish {
+        script.push_str(&format!(
+            "complete -c provider-soup -n \"__fish_seen_subcommand_from connect disconnect\" -f -a \"{}\"\n",
+            ids.join(" ")
+        ));
+    }
+    print(&script)
 }
 
 struct Home {
